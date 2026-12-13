@@ -70,24 +70,70 @@ def isolate(stereo, cache, model='umx'):
     return pcm.astype('f') / 32768
 
 
-def reconcile(bars,passes):
-    """Keep the original attack grid and flag disagreement for the player's ear."""
+def reconcile(bars,passes,voters=None):
+    """Combine proposed attacks on the same grid, leaving meter and chords intact.
+
+    Basic Pitch and the built-in detector share harmonic evidence, so two
+    guesses from that pair alone can overcount plucks. The bass specialist
+    adds independent onset evidence. Expert also checks the Tsumugi reading
+    against a monophonic tracker. Votes always record the unweighted readings.
+    """
+    from collections import Counter
+    if voters is None:
+        voters=['bassline']+['other']*len(passes)
+    if len(voters)!=len(passes)+1:
+        raise ValueError('Missing cross-check reading.')
+    expert='tsumugi' in voters
+    weights={'tsumugi':4, 'filobass':2}
     for i,bar in enumerate(bars):
-        readings=[{n['at']:n for n in take[i]['notes']} for take in passes]
-        current={n['at']:n for n in bar['notes']}
-        for at,note in current.items():
-            other=[r.get(at,{}).get('midi') for r in readings]
-            if any(p!=note['midi'] for p in other):
-                if len(other)>1 and other[0] and len(set(other))==1 and note.get('review'):
-                    note['midi']=other[0]
-                note['review']=True
-        if len(readings)>1:
-            for at,note in readings[0].items():
-                if at not in current and note['midi']==readings[1].get(at,{}).get('midi'):
-                    current[at]={**note,'review':True}
-        row=bar['notes']=sorted(current.values(),key=lambda n:n['at'])
-        for n,nxt in zip(row,row[1:]):
-            n['len']=min(n['len'],nxt['at']-n['at'])
+        tables=[{n['at']:n for n in take[i]['notes']} for take in [bars]+passes]
+        row=[]
+        for at in sorted(set().union(*tables)):
+            candidates=[table.get(at) for table in tables]
+            votes=[n['midi'] if n else None for n in candidates]
+            scores=Counter()
+            for model,pitch in zip(voters,votes):
+                if pitch is not None:
+                    scores[pitch]+=weights.get(model,1)
+            best,support=scores.most_common(1)[0]
+            original=candidates[0]
+            if expert:
+                # Tsumugi plus at least one other engine, or unanimous
+                # support from all four alternatives if Tsumugi missed it.
+                if support<5:
+                    continue
+            elif 'filobass' in voters:
+                if support<3:
+                    continue
+            elif original:
+                if not original.get('review') or votes.count(best)<2:
+                    best=original['midi']
+            elif votes.count(best)<2:
+                continue
+            agreeing=[n for n in candidates if n and n['midi']==best]
+            lengths=sorted(n['len'] for n in agreeing)
+            length=lengths[(len(lengths)-1)//2]
+            if expert:
+                lead=candidates[voters.index('tsumugi')]
+                if lead and lead['midi']==best:
+                    length=lead['len']
+            count=len(agreeing)
+            changed=best!=votes[0]
+            unanimous=count==len(votes) and lengths[0]==lengths[-1]
+            if count*2<=len(votes):
+                rank='uncertain'
+            elif changed or not unanimous or any(n.get('review') for n in agreeing):
+                rank='review'
+            else:
+                rank='high'
+            item=dict(at=at,midi=best,len=length,confidence=rank,votes=votes)
+            if lengths[0]!=lengths[-1]:item['durations']=lengths
+            if rank!='high':item['review']=True
+            if row:
+                previous=row[-1]
+                previous['len']=min(previous['len'],at-previous['at'])
+            row.append(item)
+        bar['notes']=row
 
 
 def mirelo_notes(bass,bars,division,models):
@@ -127,19 +173,22 @@ def write_notes(bass,bars,division,model,*,models=None):
     """All note engines share one input, the selected 44.1 kHz bass track."""
     if model=='mirelo':
         return mirelo_notes(bass,bars,division,models)
-    if model=='consensus':
+    if model=='klangio':
+        import klangio
+        return klangio.write_notes(bass,bars,division,lambda x,label:progress(.87+.1*x,label))
+    if model in ('consensus','expert'):
         from catalogue import catalogue
         import notes
         from bass import transcribe
         transcribe(bass,bars,division)
-        others=catalogue()['noteModel']['consensus']['models'][1:]
+        others=catalogue()['noteModel'][model]['models'][1:]
         passes=[]
         for i,key in enumerate(others):
             part=[dict(start=b['start'],end=b['end'],beats=b['beats']) for b in bars]
             notes.transcribe(bass,part,division,key,
                 lambda x,label:progress(.87+.1*(i+x)/len(others),label))
             passes.append(part)
-        reconcile(bars,passes)
+        reconcile(bars,passes,['bassline']+others)
         return ['bassline']+others
     if model=='bassline':
         from bass import transcribe
@@ -161,9 +210,9 @@ def compare(bass,grid,division,models):
             raise ValueError('Check that the bars are within the recording.')
         bars.append(dict(start=start,end=end,beats=beats))
     # Local trackers use context. Online requests contain only the selected bars.
-    if models['noteModel']=='mirelo':
+    if models['noteModel'] in ('mirelo','klangio'):
         if any(abs(a['end']-b['start'])>.001 for a,b in zip(bars,bars[1:])):
-            raise ValueError('Choose consecutive bars for Mirelo.')
+            raise ValueError('Choose consecutive bars for online transcription.')
         left=round(bars[0]['start']*44100)
         right=round(bars[-1]['end']*44100)
     else:
@@ -186,6 +235,7 @@ def main():
     parser.add_argument('cache',type=Path)
     parser.add_argument('options',type=json.loads)
     args=parser.parse_args()
+    os.environ.pop('KLANGIO_API_KEY',None)
     # Native cloud workers read a single credential from a private pipe.
     # Drop legacy environment values before invoking any other process.
     for name in ('OPENAI_API_KEY','MIRELO_API_KEY'):

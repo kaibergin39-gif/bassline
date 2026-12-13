@@ -14,6 +14,8 @@
 <script defer src="browser.js"></script>
 <script defer src="practice.js"></script>
 <script defer src="studio.js"></script>
+<script defer src="print.js"></script>
+<script defer src="layout.js"></script>
 <script defer src="app.js"></script></head>
 <body>
 <header>
@@ -24,6 +26,7 @@
   <span class="grow"></span>
   <span id="status"></span>
   <button data-do="save" data-icon="save" title="Save an editable chart (⌘S)">Save as</button>
+  <button data-do="layout" class="outline" data-icon="layout" title="Arrange bars, repeats and text on A4 pages">Print layout</button>
   <button data-do="pdf" class="outline" data-icon="download" title="Export this view as A4 PDF (⌘E)">Export PDF</button>
   <button data-do="print" data-icon="print" title="Print this view (⌘P)"></button>
   <button data-do="help" data-icon="help" title="Help & shortcuts"></button>
@@ -85,6 +88,7 @@
   <div id="inspector"></div>
 </aside>
 </main>
+<section id="layoutEditor" aria-label="Print layout" hidden></section>
 <dialog id="modal"></dialog>
 <div id="staffTip" hidden role="status"></div>
 <div id="toast" hidden role="status"></div>

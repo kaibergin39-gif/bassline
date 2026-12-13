@@ -263,8 +263,8 @@ function installBrowserPrinting(){
     const {html,title}=printLayout();
     document.title=title;
     root.innerHTML=html+`<style>
-      :host{color:#10100f;font:19px -apple-system,sans-serif}
-      section{zoom:.66;break-inside:avoid}
+      :host{color:black;font-family:"Times New Roman"}
+      section{width:210mm;height:296.9mm;break-inside:avoid}
       section+section{break-before:page}
     </style>`
   });

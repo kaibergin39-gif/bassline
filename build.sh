@@ -12,13 +12,13 @@ stage="$(mktemp -d "${TMPDIR:-/private/tmp}/bassline-build.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Bassline.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources" tmp/swift-cache
-swiftc -O -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/LoopAudio.swift native/MireloAccount.swift native/MireloJob.swift -o "$app/MacOS/Bassline"
+swiftc -O -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/LoopAudio.swift native/MireloAccount.swift native/MireloJob.swift native/KlangioAccount.swift native/KlangioJob.swift -o "$app/MacOS/Bassline"
 cp native/Info.plist "$app/"
 cp native/Bassline.icns "$app/Resources/"
 mkdir -p "$app/Resources"/{engine,web,examples}
-cp engine/{adviser,bass,catalogue,harmony,isolate,mirelo,notes,notes_filo,sections,separators,structure,transcribe}.py \
+cp engine/{adviser,bass,catalogue,harmony,isolate,mirelo,klangio,crepe_worker,tsumugi_worker,notes,notes_filo,sections,separators,structure,transcribe}.py \
     engine/Open-Unmix-LICENSE.txt engine/bass-8d85a5bd.pth "$app/Resources/engine/"
-cp web/{app,browser,draft,example,loop,playback,practice,rhythm,score,staff,studio}.js \
+cp web/{app,browser,draft,example,loop,playback,practice,print,layout,rhythm,score,staff,studio}.js \
     web/{index.html,mark.png,music-glyphs-OFL.txt,style.css} "$app/Resources/web/"
 cp "examples/Practice Groove.basschart" "examples/Practice Groove.wav" "$app/Resources/examples/"
 printf '%s\n' "$PWD" > "$app/Resources/engine/model-root.txt"

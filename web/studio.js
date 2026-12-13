@@ -33,7 +33,7 @@ function createStudio(){
   const label=(k,id)=>Object.hasOwn(local[k],id)?local[k][id]:
     k==='noteModel'&&id==='mirelo'?'Mirelo 2.0 · online':pack[k]?.[id]?.label;
   const summary=options=>options?[label('separator',options.separator),options.crossCheck?.length?
-    'Cross-check · '+options.crossCheck.length+' models':label('noteModel',options.noteModel)].filter(Boolean).join(' · '):'';
+    (options.noteModel==='expert'?'Expert':'Cross-check')+' · '+options.crossCheck.length+' models':label('noteModel',options.noteModel)].filter(Boolean).join(' · '):'';
   const soloSelect=$('#soloEngine');
   function soloModel(){
     return has('separator',journal.solo)&&journal.solo!=='direct'?journal.solo:'umx'
@@ -65,7 +65,7 @@ function createStudio(){
       noteModel:best('noteModel','consensus','muscriptor','filobass','basicpitch'),
       beatModel:best('beatModel','beatthis'),chordModel:best('chordModel','chordmini')
     };
-    return {Quick:base,Studio:studio,Maximum:maximum}
+    return {Quick:base,Studio:studio,Maximum:maximum,Expert:{noteModel:'expert'}}
   }
   function options(action){
     if(!host.limited)send('engines');
@@ -89,7 +89,9 @@ function createStudio(){
         <label class="check"><input type="checkbox" name="direct" ${!importing&&doc.direct?'checked':''}>This is an isolated bass part</label>`:
         `<div class="seg" id="presets"></div><div id="models"></div><p id="presetHelp"></p>
         <div id="mirelo" class="row" hidden><span class="grow"></span>
-          <button type="button" class="outline" id="mireloSetup"></button></div>`}
+          <button type="button" class="outline" id="mireloSetup"></button></div>
+        <div id="klangio" class="row" hidden><span class="grow"></span>
+          <button type="button" class="outline" id="klangioSetup"></button></div>`}
       ${compare?'':`<div class="row field"><label>Key<select name="key"><option value="">Auto</option>${keys.map(k=>opt(k,k,importing?'':doc.key)).join('')}</select></label>
         <label>Meter<select name="beats">${meterOptions(importing?4:doc.beats)}</select></label>${grid}</div>
         <details id="timing-options" ${importing?'':'open'}><summary>Timing and breaks</summary>
@@ -107,7 +109,7 @@ function createStudio(){
       if(compare&&!saved.noteModel)chosen.noteModel=presets().Studio.noteModel;
       function render(){
         const profiles=presets();
-        const matches=p=>groups.every(k=>p[k]===chosen[k]);
+        const matches=p=>p.noteModel==='expert'?chosen.noteModel==='expert':groups.every(k=>p[k]===chosen[k]);
         const profile=Object.keys(profiles).find(p=>matches(profiles[p]));
         $('#presets').innerHTML=Object.entries(profiles).map(([name,p])=>
           `<button type="button" data-profile="${name}" class="${name===profile?'active':''}" aria-pressed="${name===profile}">${name}</button>`).join('');
@@ -122,10 +124,14 @@ function createStudio(){
         const direct=chosen.separator==='direct';
         const input=direct?'Use a bass-only file. Separation is skipped.':
           'Bass notes use the isolated '+label('separator',chosen.separator)+' track.';
-        const detail=chosen.noteModel==='consensus'?' Gold dots flag disagreements between note models.':
+        const expert=chosen.noteModel==='expert';
+        const detail=expert?' Expert checks pitches and attacks with '+(pack.noteModel?.expert?.models||[]).map(id=>label('noteModel',id)).join(', ')+'. Runs locally and takes longer.':
+          chosen.noteModel==='consensus'?' Gold and red dots flag disagreements between note models.':
           compare?' Your bar lines stay in place.':direct?'':' Timing and chords use the full mix.';
         const cloud=pack.noteModel?.mirelo,online=chosen.noteModel==='mirelo';
-        $('#presetHelp').textContent=missing?'A saved model is unavailable. Choose an installed model or preset.':input+detail;
+        $('#presetHelp').textContent=missing?(expert&&!has('noteModel','expert')?
+          'Run setup/Install Expert Models.command to install Tsumugi Bass v2 and CREPE Notes. Then refresh model availability.':
+          'A saved model is unavailable. Choose an installed model or preset.'):input+detail;
         $('#mirelo').hidden=!cloud||(!online&&cloud.available);
         if(cloud){
           const target=direct?'original audio':'isolated bass';
@@ -134,23 +140,36 @@ function createStudio(){
             'Use Mirelo Audio-to-MIDI 2.0 online with your own credits.';
           $('#mireloSetup').textContent=cloud.available?'Mirelo account…':'Connect Mirelo…'
         }
+        const api=pack.noteModel?.klangio;
+        const chosenAPI=chosen.noteModel==='klangio';
+        $('#klangio').hidden=!api||(!chosenAPI&&api.available);
+        if(api){
+          $('#klangio span').textContent=api.available?
+            'Klangio receives '+(compare?'the selected bars of ':'')+(direct?'the original audio':'the isolated bass')+
+              '. Over 5 seconds to 15 minutes. A new upload can incur API charges.':
+            'Use Klangio Bass online with a separate API plan.';
+          $('#klangioSetup').textContent=api.available?'Klangio account…':'Connect Klangio…'
+        }
         const unavailable=groups.flatMap(k=>Object.values(pack[k]||{})).filter(x=>!x.available);
         $('#packs div').innerHTML=unavailable.map(x=>`<p><strong>${esc(x.label)}</strong> · ${esc(x.reason)}</p>`).join('')||'<p>All listed models are available.</p>';
         $('#packs summary').textContent='Model availability'+(unavailable.length?' · '+unavailable.length+' unavailable':'')
       }
       form.refreshModels=render;
       $('#recheck').onclick=()=>send('engines');
+      $('#klangioSetup').onclick=()=>send('klangioSetup');
       $('#mireloSetup').onclick=()=>send('mireloSetup');
       $('#presets').onclick=e=>{
         const profile=e.target.closest('button')?.dataset.profile;
         if(!profile)return;
-        chosen={...presets()[profile]};
+        chosen=profile==='Expert'?{...chosen,noteModel:'expert'}:{...presets()[profile]};
+        if(compare)fields.last.setCustomValidity('');
         if(!importing&&doc.direct)chosen.separator='direct';
-        if(!compare&&chosen.beatModel!=='classic'){fields.bpm.value='';fields.offset.value=''}
+        if(profile!=='Expert'&&!compare&&chosen.beatModel!=='classic'){fields.bpm.value='';fields.offset.value=''}
         render()
       };
       $('#models').onchange=e=>{
         chosen[e.target.name]=e.target.value;
+        if(compare)fields.last.setCustomValidity('');
         if(e.target.name==='beatModel'&&e.target.value!=='classic'){fields.bpm.value='';fields.offset.value=''}
         render()
       };
@@ -177,6 +196,11 @@ function createStudio(){
       if(compare){
         const r=bounds();if(!r)return;
         const [a,b]=r;
+        const seconds=Math.min(duration,doc.bars[b].end)-doc.bars[a].start;
+        if(models.noteModel==='klangio'&&(seconds<=5||seconds>900)){
+          fields.last.setCustomValidity('Klangio needs more than 5 seconds and at most 15 minutes. Adjust the bar range.');
+          fields.last.reportValidity();return
+        }
         opts.passage=doc.bars.slice(a,b+1).map(m=>[m.start,m.end,m.beats]);
         pending={a,b,opts,models,original:doc};
       }else Object.assign(opts,{...(v.key?{key:v.key}:{}),beats:+v.beats,detectBreaks:!!v.detectBreaks,
@@ -215,6 +239,7 @@ function createStudio(){
     if(!job||doc!==job.original||out.bars?.length!==job.b-job.a+1)
       return receive('error','The original chart has changed. Try comparing again.');
     const {a,b,opts,models}=job;
+    if(out.engines?.crossCheck)models.crossCheck=out.engines.crossCheck;
     if(models.noteModel==='mirelo'&&out.engines?.mireloRelease)models.mireloRelease=out.engines.mireloRelease;
     const bars=doc.bars.slice(a,b+1);
     let alternative;
@@ -306,7 +331,8 @@ function createStudio(){
       change(()=>{
         for(let j=0;j<bars.length;j++){
           const list=all?diffs[j]:diffs[j].filter(d=>picked.has(d));
-          if(list.length)bars[j].notes=mergeNotes(bars[j].notes,list,bars[j].beats)
+          if(all&&models.crossCheck?.length)bars[j].notes=alternative[j].notes;
+          else if(list.length)bars[j].notes=mergeNotes(bars[j].notes,list,bars[j].beats)
         }
         bar=a+i;tick=bars[i].notes[0]?.at||0;revealSubdivisions();journal.clearPosition()
       },true);

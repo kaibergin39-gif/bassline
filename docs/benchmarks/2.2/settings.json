@@ -1,0 +1,48 @@
+{
+  "division": 16,
+  "models": [
+    "bassline",
+    "basicpitch",
+    "filobass",
+    "tsumugi",
+    "crepe",
+    "consensus",
+    "expert",
+    "previous"
+  ],
+  "clips": [
+    "generated",
+    "001",
+    "002",
+    "003",
+    "004",
+    "005",
+    "006",
+    "007",
+    "008",
+    "009",
+    "010",
+    "011",
+    "012",
+    "013",
+    "014",
+    "015",
+    "016",
+    "017"
+  ],
+  "idmt_sha256": "fdc36effc0377aa065d6cb378bebd54a817e51f4d65c3531c54a1e8848400fcb",
+  "tolerance_ms": 50,
+  "duration_tolerance": "max(50 ms, 20% of reference duration)",
+  "cross_check": [
+    "bassline",
+    "basicpitch",
+    "filobass"
+  ],
+  "expert": [
+    "bassline",
+    "basicpitch",
+    "filobass",
+    "tsumugi",
+    "crepe"
+  ]
+}

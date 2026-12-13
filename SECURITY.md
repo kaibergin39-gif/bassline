@@ -17,6 +17,8 @@ The default transcription, practice and PDF tools work offline after installatio
 - Bassline reuses matching local results and pending job references for up to 23 hours. Older files may remain on disk until accessed or cleared. With the app closed you can delete the cache, which also removes recovery information.
 - **Remove Key** disconnects this Mac. To revoke access, [revoke the key at Mirelo](https://mirelo.ai/studio/api-keys). macOS may ask you to authorize a rebuilt app. Verify the app and key name before granting access.
 
+**Klangio Bass** uses a separate non-syncing Keychain item under `app.bassline.editor.klangio`. The app passes a key through a private pipe after you approve an online transcription. A new job posts a mono WAV to `api.klang.io` and may incur charges immediately. Compare limits audio to the selected bars. Already isolated uses the original file in mono. The client rejects redirects and never automatically repeats a POST. It can reuse a matching job reference for up to 13 days. The local cache contains job IDs and timestamps with keyed filenames. Old references may remain until accessed or cleared. Removing a local key does not revoke it at the provider. See the [API dashboard](https://api-dashboard.klang.io/) for usage and key management.
+
 **Optional OpenAI review** is disabled on normal launch. The `setup/Bassline AI Review.command` launcher accepts a session key through a hidden prompt and passes it through a pipe. The native app keeps it in memory until you quit. **Compare → AI review** sends up to eight bars and 30 seconds of original audio plus the selected notes, chords, tempo and key after confirmation. It requires compatible API access and may incur charges.
 
 ## Reporting problems

@@ -19,9 +19,11 @@ extension Bassline {
             const form=$('#engines');
             if(!$('#models option[value=mirelo]:disabled')||$('#mirelo').hidden||
                $('#mireloSetup').textContent!=='Connect Mirelo…')throw Error('Missing native connection action');
-            for(const profile of ['Quick','Studio','Maximum']){
+            if(!$('#models option[value=klangio]:disabled')||$('#klangio').hidden||
+               $('#klangioSetup').textContent!=='Connect Klangio…')throw Error('Missing Klangio connection');
+            for(const profile of ['Quick','Studio','Maximum','Expert']){
               form.querySelector('[data-profile='+profile+']').click();
-              if(form.elements.noteModel.value==='mirelo')throw Error('Online preset selected automatically')
+              if(['mirelo','klangio'].includes(form.elements.noteModel.value))throw Error('Online preset selected automatically')
             }
             const model=$('#models option[value=basicpitch]:enabled')?'basicpitch':'bassline';
             for(const [name,value] of [['separator','umx_refined'],['noteModel',model]]){

@@ -8,18 +8,18 @@
   const line = (x1,y1,x2,y2,width) => `<path d="M${round(x1)} ${round(y1)}L${round(x2)} ${round(y2)}" stroke="currentColor" stroke-width="${round(width)}"/>`;
   const target = (x,y,w,h,cls='') => `<rect class="${cls}" x="${round(x)}" y="${round(y)}" width="${round(w)}" height="${round(h)}" fill="transparent"/>`;
   const font = '-apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif';
+  const printFont = 'Times New Roman';
   let ctx;
-  function widthOf(text, size, weight, italic=false) {
+  function widthOf(text, size, weight, italic=false, family=italic ? 'Georgia, serif' : font) {
     if (!ctx && typeof document !== 'undefined') ctx = document.createElement('canvas').getContext('2d');
     if (!ctx) return size * String(text).length * .58;
-    ctx.font = `${italic ? 'italic' : 'normal'} ${weight} ${size}px ${italic ? 'Georgia, serif' : font}`;
+    ctx.font = `${italic ? 'italic' : 'normal'} ${weight} ${size}px ${family}`;
     return ctx.measureText(text).width;
   }
-  function label(text, x, y, cls, size, weight, width, italic=false) {
+  function label(text, x, y, cls, size, weight, width, italic=false, family=italic ? 'Georgia, serif' : font) {
     if (!text || width < 3) return '';
-    const family = italic ? 'Georgia, serif' : font;
     const style = italic ? 'italic' : 'normal';
-    const measure = t => widthOf(t,size,weight,italic);
+    const measure = t => widthOf(t,size,weight,italic,family);
     let str = String(text), natural = measure(str);
     if (natural > width * 1.32 && cls !== 'chord') {
       let count = Math.floor(str.length * width / natural);
@@ -196,32 +196,47 @@
   // Reserve space for clef, meter and accidentals before dividing the
   // remaining area by duration. Dense measures borrow room from sparse ones.
   function layout(bars, options, key, chordOnly) {
+    const printing = Array.isArray(options.printBars);
     let prev = options.prevBeats;
     const plans = bars.map((bar,i) => {
       const id = options.start + i, meter = id === 0 || (prev && prev !== bar.beats);
       prev = bar.beats;
-      const prefix = (i === 0 && !chordOnly ? 41 + 10*Math.abs(key.fifths) : 0) + (meter ? 27 : 0);
+      const style = printing && options.printBars[i];
+      const begin = !!style?.repeatStart;
+      const end = style?.repeatEnd ? 'repeat-end' : style?.double ? 'double-bar' :
+        options.last && i === bars.length-1 ? 'final-bar' : '';
+      // Start repeats follow the clef, key and meter at the beginning of a
+      // system. Inside a system they share the preceding barline.
+      const signature = (i === 0 && !chordOnly ? 41 + 10*Math.abs(key.fifths) : 0) + (meter ? 27 : 0);
+      const prefix = signature + (begin ? (i ? 17 : 23) : 0);
+      const suffix = !printing ? 0 : end === 'repeat-end' ? 18 : end ? 7 : 0;
       const items = chordOnly ? [] : rhythm(bar, key);
       const groups = beamGroups(items, bar.beats);
       const needs = items.map((n,j) => 15 + (items[j+1]?.acc ? 12 : 0) +
         (n.flags && !n.beamed && n.dir < 0 ? 11 : 0) + (n.dotted ? 5 : 0));
       const demand = needs.reduce((a,b) => a+b, 0);
-      const weight = Math.max(bar.beats * 45, demand);
-      return {id, bar, prefix, meter, items, groups, weight, needs, demand};
+      const scale = Number.isFinite(style?.width) ? clamp(style.width,50,200)/100 : 1;
+      const weight = Math.max(bar.beats * 45, demand) * scale;
+      const first = items[0];
+      let indent = chordOnly ? 20 : first.acc ? 26 : 16;
+      if ((!printing || options.numbers !== false) && !chordOnly &&
+          (first.step >= 3 || (first.acc && first.step >= 0))) {
+        const number = String(id + 1).length * 7;
+        indent += printing ? Math.max(0, number-prefix) : prefix ? 0 : number;
+      }
+      // Width controls redistribute the flexible music area only. Symbols
+      // at either end stay readable even when a short bar is narrowed.
+      const fixed = prefix + (printing ? indent + suffix + 7 : 0);
+      return {id, bar, begin, end, signature, prefix, suffix, indent, fixed, meter, items, groups, weight, needs, demand};
     });
-    const space = (options.width||W) - 2 - plans.reduce((sum,p) => sum + p.prefix, 0);
+    const space = (options.width||W) - 2 - plans.reduce((sum,p) => sum + p.fixed, 0);
     const unit = space / plans.reduce((sum,p) => sum + p.weight, 0);
     let left = 1;
     for (const p of plans) {
       p.left = left;
-      p.right = left += p.prefix + p.weight * unit;
-      const first = p.items[0];
-      let indent = chordOnly ? 20 : first.acc ? 26 : 16;
-      if (!p.prefix && !chordOnly && (first.step >= 3 || (first.acc && first.step >= 0))) {
-        indent += String(p.id + 1).length * 7;
-      }
-      p.from = p.left + p.prefix + indent;
-      p.to = p.right - 7;
+      p.right = left += p.fixed + p.weight * unit;
+      p.from = p.left + p.prefix + p.indent;
+      p.to = p.right - 7 - p.suffix;
       const available = p.to - p.from, ticks = p.bar.beats * 4;
       // Retain a linear time grid unless neighboring symbols would collide.
       const {needs,demand:total} = p;
@@ -230,7 +245,7 @@
       const free = extra.reduce((a,b) => a+b,0);
       let x = p.from;
       p.items.forEach((n,i) => {
-        n.x = n.full ? (p.left + p.prefix + p.right) / 2 : x;
+        n.x = n.full ? (p.left + p.prefix + p.right - p.suffix) / 2 : x;
         if (!n.rest) n.tipStep = n.len === 16 ? n.step : n.dir * Math.min(0,n.step*n.dir-7.1);
         x += needs[i] * p.squeeze + (free ? Math.max(0, available-total)*extra[i]/free : 0);
       });
@@ -247,16 +262,26 @@
 
   window.drawSystem = function drawSystem(bars, options={}) {
     const {mode='both', start=0, last=false} = options;
+    const printing = Array.isArray(options.printBars);
+    if (printing) options = {...options, interactive:false};
     const chordOnly = mode === 'chords', key = signature(options.key);
+    const chordSize = printing ? clamp(Number.isFinite(options.chordSize) ? options.chordSize : 22,14,32)
+                               : chordOnly ? 25 : 21;
     const plans = layout(bars, {...options, start}, key, chordOnly);
     const notes = plans.flatMap(p => p.items).filter(n => !n.rest);
     const hasChords = mode !== 'bass' && bars.some(b => b.chords?.length);
     const high = Math.max(8,...notes.map(n => Math.max(n.tipStep,n.step + (n.acc ? 3.7 : 1.3))));
     const low = Math.min(-4,...notes.map(n => Math.min(n.tipStep,n.step - (n.acc ? 3.5 : 1.3))));
-    const ceiling = hasChords ? 49 : 25;
+    const ceiling = hasChords ? (printing ? 47 + chordSize*.20 : 49) : 25;
     const u = Math.min(10.25, 2 * (142 - ceiling) / (high - low));
     const mid = clamp(93, ceiling + high*u/2, 142 + low*u/2);
     const top = mid - u*2, bottom = mid + u*2;
+    // Keep these unrounded so the page editor can resize two neighboring
+    // bars while preserving their combined flexible space.
+    const compact=chordOnly && options.compact;
+    const musicTop=compact ? top-22 : !hasChords ? Math.min(top-20,mid-high*u/2-5) : 10;
+    const musicBottom=compact ? bottom+6 : H;
+    options.onBounds?.(plans.map(({left,right,weight,fixed}) => ({left,right,top,bottom,weight,fixed,musicTop,musicBottom})));
     const Y = step => mid - step * u / 2;
     const glyph = (name,x,y,sx=1) => `<path transform="translate(${round(x)} ${round(y)}) scale(${u/250*sx} ${-u/250})" d="${glyphs[name]}"/>`;
 
@@ -269,10 +294,14 @@
         for (let j=0; j<Math.abs(key.fifths); j++) svg += glyph(kind, 39+10*j, Y(steps[j]));
       }
       if (p.meter) {
-        const x = p.left + p.prefix - 21;
+        const x = p.left + (i ? p.prefix : p.signature) - 21;
         if (glyphs['timeSig'+p.bar.beats]) svg += glyph('timeSig'+p.bar.beats,x,Y(2));
-        else svg += label(p.bar.beats,x,round(mid-2),'meter',18,700,18);
+        else svg += label(p.bar.beats,x,round(mid-2),'meter',18,700,18,false,printing ? printFont : font);
         svg += glyph('timeSig4',x,Y(-2));
+      }
+      if (printing) {
+        if (options.numbers !== false) svg += label(String(p.id+1),p.left+3,round(top-6),'measure-number',13,400,35,true,printFont);
+        return svg;
       }
       const {section,cue} = p.bar;
       const next = plans.slice(i+1).find(q => q.bar.section || q.bar.cue);
@@ -297,13 +326,17 @@
     function chords(p) {
       if (mode === 'bass') return '';
       return (p.bar.chords || []).map(({at,name},i,arr) => {
-        const x = p.tickX(at) - 6, y = chordOnly ? 53 : 44;
+        const x = p.tickX(at) - 6, y = compact ? mid+chordSize*.32 : chordOnly && !printing ? 53 : 44;
         const next = arr[i+1];
-        const width = (next ? p.tickX(next.at) - 11 : p.right - 4) - x;
-        const text = String(name).replaceAll('#','♯').replace(/([A-G])b/g,'$1♭');
+        const beatEnd=compact && at+4<p.bar.beats*4 ? p.tickX(at+4)-6 : p.right-4;
+        const width = Math.min(beatEnd,next ? p.tickX(next.at)-11 : p.right-4) - x;
+        // The Mac Times New Roman face lacks a flat glyph. Avoid fallback
+        // fonts and keep the chord names searchable in the PDF.
+        const text = printing ? String(name).replaceAll('♯','#').replaceAll('♭','b') :
+          String(name).replaceAll('#','♯').replace(/([A-G])b/g,'$1♭');
         return `<g data-chord="${i}" data-at="${Number(at)}">` +
           target(x-3,y-21,Math.max(3,Math.min(width+3,text.length*15+10)),26) +
-          label(text,x,y,'chord',chordOnly ? 25 : 21,600,width) + '</g>';
+          label(text,x,y,'chord',chordSize,printing ? 700 : 600,width,false,printing ? printFont : font) + '</g>';
       }).join('');
     }
     function rest(n,sx) {
@@ -349,10 +382,12 @@
     function music(p) {
       if (chordOnly) {
         let slashes = '';
+        const sx = printing ? Math.min(1,(p.to-p.from)/p.bar.beats/20) : 1;
         for (let i=0; i<p.bar.beats; i++) {
+          if(compact && p.bar.chords?.some(c=>c.at===4*i))continue;
           const x = p.tickX(i*4);
           slashes += `<g data-tick="${i*4}">` + target(x-12,top,24,4*u) +
-            `<path d="M${round(x-9)} ${round(mid+12)}l12 -24h6l-12 24Z"/></g>`;
+            `<path d="M${round(x-9*sx)} ${round(mid+12)}l${round(12*sx)} -24h${round(6*sx)}l${round(-12*sx)} 24Z"/></g>`;
         }
         return slashes;
       }
@@ -367,7 +402,9 @@
       items.forEach((n,i) => {
         if (n.rest) { svg += rest(n,squeeze); return; }
         if (!n.tied) {
-          const review = p.bar.notes[n.index].review ? ' data-review="true"' : '';
+          const item=p.bar.notes[n.index];
+          const rank=options.interactive&&['high','review','uncertain'].includes(item.confidence)?item.confidence:null;
+          const review=(!printing&&item.review?' data-review="true"':'')+(rank?' data-confidence="'+rank+'"':'');
           svg += `<g class="note" data-note="${n.index}" data-at="${n.at}" data-x="${round(n.x)}" data-y="${round(n.y)}" data-step="${n.step}"${review}>`;
         }
         svg += note(n,items[i-1],squeeze);
@@ -376,22 +413,46 @@
       return svg;
     }
 
+    function printBarlines(p,i) {
+      const stroke = (x,heavy=false) => line(x,top,x,bottom,u*(heavy ? .48 : .14));
+      const repeat = (x,dir,shared=false) =>
+        `<g class="${dir===1 ? 'repeat-start' : 'repeat-end'}">` +
+        (shared ? '' : stroke(x,true)) + stroke(x+dir*u*.59) +
+        [1,-1].map(step => `<circle cx="${round(x+dir*u*1.17)}" cy="${round(Y(step))}" r="${round(.19*u)}"/>`).join('') +
+        '</g>';
+      let out = '';
+      if (p.begin) {
+        const x = i ? p.left : p.left+p.signature+6;
+        out += repeat(x,1,plans[i-1]?.end==='repeat-end');
+      }
+      const edge = i === plans.length-1 ? p.right-u*.24 : p.right;
+      if (p.end === 'repeat-end') return out + repeat(edge,-1);
+      if (plans[i+1]?.begin) return out;
+      if (p.end === 'final-bar') return out + `<g class="final-bar">${stroke(edge-u*.59)}${stroke(edge,true)}</g>`;
+      if (p.end === 'double-bar') return out + `<g class="double-bar">${stroke(p.right-u*.45)}${stroke(p.right)}</g>`;
+      return out + stroke(p.right);
+    }
+
     const view = options.interactive ? `0 -30 ${W} 190` : `0 0 ${options.width||W} ${H}`;
-    let svg = `<svg xmlns="http://www.w3.org/2000/svg" class="score-system" data-space="${u}" data-mid="${mid}" viewBox="${view}" width="100%" fill="currentColor">`;
+    let svg = `<svg xmlns="http://www.w3.org/2000/svg" class="score-system" data-space="${u}" data-mid="${mid}" viewBox="${view}" width="100%" fill="currentColor"${printing ? ' color="black"' : ''}>`;
     plans.forEach((p,i) => {
       const grid = Array.from({length:p.bar.beats * 4 + 1}, (_,t) => round(p.tickX(t)));
       svg += `<g data-bar="${p.id}" data-from="${round(p.from)}" data-to="${round(p.to)}" data-grid="${grid.join(',')}">`;
-      svg += target(p.left,0,p.right-p.left,H,'bar-bg');
+      svg += printing ? target(p.left,musicTop,p.right-p.left,musicBottom-musicTop,'bar-bg') :
+        target(p.left,0,p.right-p.left,H,'bar-bg');
       if (options.interactive) svg += loopLane(p);
       if (!chordOnly) {
         svg += '<g class="staff" pointer-events="none">';
         for (let j=-4;j<=4;j+=2) svg += line(p.left,Y(j),p.right,Y(j),1.08);
         svg += '</g>';
-      } else if (i===0) svg += line(p.left,top,p.left,bottom,1.35);
-      const final = last && i === plans.length-1;
-      const x = final ? p.right-7 : p.right;
-      svg += line(x,top,x,bottom,1.4);
-      if (final) svg += line(x+5,top,x+5,bottom,4);
+      } else if (i===0 && !(p.begin && !p.signature)) svg += line(p.left,top,p.left,bottom,1.35);
+      if (printing) svg += printBarlines(p,i);
+      else {
+        const final = last && i === plans.length-1;
+        const x = final ? p.right-7 : p.right;
+        svg += line(x,top,x,bottom,1.4);
+        if (final) svg += line(x+5,top,x+5,bottom,4);
+      }
       svg += header(p,i) + chords(p) + music(p) + '</g>';
     });
     return svg + '</svg>';

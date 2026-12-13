@@ -11,7 +11,7 @@ os.environ['BASSLINE_ROOT'] = str(Path(pointer.read_text().strip()) if pointer.i
 DEFAULTS = dict(separator='umx', noteModel='bassline', beatModel='classic', chordModel='classic')
 GROUPS = {
     'separator': ('separators', ('umx_refined','demucs', 'roformer', 'ensemble')),
-    'noteModel': ('notes', ('filobass', 'basicpitch', 'muscriptor')),
+    'noteModel': ('notes', ('filobass', 'basicpitch', 'tsumugi', 'crepe', 'muscriptor', 'muscriptor_large')),
     'beatModel': ('structure', ('beatthis',)),
     'chordModel': ('structure', ('chordmini',))
 }
@@ -39,12 +39,22 @@ def catalogue():
         trackers['mirelo'] = dict(label='Mirelo Audio-to-MIDI 2.0 · online',
                                   available=mirelo == 'ready',
                                   reason='' if mirelo == 'ready' else 'Connect your API key in Bassline → Mirelo Account.')
+    klangio = os.environ.get('BASSLINE_KLANGIO')
+    if klangio in ('ready','missing'):
+        trackers['klangio'] = dict(label='Klangio Bass · online',available=klangio=='ready',
+                                    reason='' if klangio=='ready' else 'Connect your API key in Bassline → Klangio Account.')
     if trackers.get('basicpitch',{}).get('available'):
         models = ['bassline', 'basicpitch']
         if trackers.get('filobass',{}).get('available'):
             models.append('filobass')
         trackers['consensus'] = dict(label='Cross-check · %d models'%len(models),
                                       available=True,reason='',models=models)
+    expert = ['bassline'] + [m for m in ('basicpitch','filobass','tsumugi','crepe')
+                             if trackers.get(m,{}).get('available')]
+    ready = 'tsumugi' in expert and 'crepe' in expert
+    trackers['expert'] = dict(label='Expert · %d models'%len(expert) if ready else 'Expert',
+                              available=ready, models=expert,
+                              reason='' if ready else 'Install Tsumugi Bass v2 and CREPE Notes to enable Expert.')
     return result
 
 

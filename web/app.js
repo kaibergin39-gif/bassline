@@ -5,6 +5,7 @@ let host=nativeApp;
 const send=(cmd,info={})=>host.postMessage({cmd,...info});
 window.addEventListener('error',e=>send('log',{text:e.message+' @ '+e.lineno}));
 const icons={
+  layout:'M5 2h10l4 4v16H5z M14 2v5h5 M8 11h8 M8 14h8 M8 17h5',
   folder:'M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z M2 10h20',
   save:'M4 3h12l5 5v13H3V3z M8 3v6h8V3 M7 21v-8h10v8',
   print:'M6 9V3h12v6M6 17H3V9h18v8h-3 M6 14h12v7H6z M17 11.5h1',
@@ -44,6 +45,7 @@ let snapToKey=true;
 const keys='Cb Gb Db Ab Eb Bb F C G D A E B F# C# Abm Ebm Bbm Fm Cm Gm Dm Am Em Bm F#m C#m G#m D#m A#m'.split(' ');
 const modal=$('#modal'), paper=$('#paper'), scrollBox=$('#scroll');
 let doc, mode='both', zoom=100, bar=0, tick=0, fine=false, stamp=0, duration=0;
+let reviewLoop=null;
 let playing=false, solo=false, busy=false, demo=false, testing=false;
 let undos=[], redos=[], clipboard, flash, lastBar=-1, positions=[], drag=false;
 const current=()=>doc.bars[bar];
@@ -54,6 +56,7 @@ const playable=()=>duration>0;
 const practice=installPracticeLoop();
 const journal=practiceJournal();
 const studio=createStudio();
+const layoutEditor=createLayoutEditor();
 function notify(text){
   clearTimeout(flash);$('#toast').textContent=text;$('#toast').hidden=false;
   flash=setTimeout(()=>$('#toast').hidden=true,3200)
@@ -78,16 +81,19 @@ function cleanup(d){
   if(![8,16].includes(d.division))d.division=8;
   if(!Array.isArray(d.peaks)||d.peaks.length>50000||!d.peaks.every(Number.isFinite))d.peaks=[];
   d.offset=d.bars[0].start;
+  printScore.clean(d);
   return d;
 }
 function start(data){
+  layoutEditor.close();
+  reviewLoop=null;
   drag=false;
   editor.cancel();practice.cancel();studio.reset();stopPreview();
   busy=false;modal.close();
   try{doc=cleanup(data.chart)}catch(e){return receive('error','Invalid chart. '+e.message)}
   demo=data.example;testing=data.test;duration=data.duration;
   fine=doc.division===16;
-  undos=[];redos=[];mode='both';playing=solo=false;lastBar=-1;
+  undos=[];redos=[];mode=doc.printLayout?.mode||'both';playing=solo=false;lastBar=-1;
   $('#speed').value='1';$('#source').classList.remove('active');
   $('#total').textContent=time(duration);$('#status').textContent=demo?'Example chart':nativeApp?'Saved on this Mac':'Saved in this browser';
   const first=doc.bars.findIndex(b=>b.notes.length>=4);
@@ -107,8 +113,14 @@ function save(){
   $('#status').textContent='Saving…';demo=false;
   send('autosave',{chart:journal.chart()})
 }
-function snapshot(){return {json:JSON.stringify(doc),bar,tick}}
+function snapshot(){return {json:JSON.stringify(doc),bar,tick,mode,printSelection:layoutEditor.active?layoutEditor.selection():null}}
 function changed(prev,full=false){
+  if(!full&&current()?.notes.some(n=>n.votes)){
+    const old=JSON.parse(prev.json).bars[bar]?.notes||[];
+    for(const n of current().notes){
+      if(n.votes&&!old.some(o=>o.at===n.at&&o.midi===n.midi&&o.len===n.len))confirmed(n)
+    }
+  }
   if(prev.json===JSON.stringify(doc))return;
   undos.push(prev);if(undos.length>60)undos.shift();redos=[];
   save();if(full)draw();else {drawRow(bar);refresh()}
@@ -119,8 +131,17 @@ function history(back){
     document.execCommand(back?'undo':'redo');return;
   }
   const from=back?undos:redos, to=back?redos:undos;
-  if(!from.length)return;
-  to.push(snapshot());const prev=from.pop();
+  if(!from.length||layoutEditor.active&&!from.at(-1).printEdit)return;
+  const prev=from.pop();to.push({...snapshot(),printEdit:prev.printEdit});
+  if(prev.printEdit){
+    const old=JSON.parse(prev.json).printLayout;
+    if(old)doc.printLayout=old;else delete doc.printLayout;
+    if(prev.mode!==mode){mode=prev.mode;draw()}
+    save();
+    if(layoutEditor.active)layoutEditor.restore(prev.printSelection);
+    else {refresh();notify('Print layout '+(back?'restored':'updated'))}
+    return
+  }
   doc=JSON.parse(prev.json);bar=prev.bar;tick=prev.tick;journal.clearPosition();revealSubdivisions();
   practice.sync();save();draw();focusBar(bar)
 }
@@ -153,9 +174,27 @@ function refresh(){
   $('#jump').innerHTML=doc.bars.map((b,i)=>b.section||!i?opt(i,(i+1)+'   '+(b.section||'Start')):'').join('');
   markReview();highlight();inspector();transport()
 }
+function confirmed(n){
+  delete n.review;delete n.confidence;delete n.votes;delete n.durations
+}
+function voteReview(note){
+  if(!note || !Array.isArray(note.votes) || !['high','review','uncertain'].includes(note.confidence))return '';
+  const readings=note.votes.slice(0,5).filter(p=>p===null||(Number.isInteger(p)&&p>=16&&p<=64));
+  if(!readings.length)return '';
+  const votes=new Map();
+  for(const p of readings)votes.set(p,(votes.get(p)||0)+1);
+  const durations=Array.isArray(note.durations)?note.durations.slice(0,5).filter(l=>Number.isInteger(l)&&l>=1&&l<=32):[];
+  const distinct=[...new Set(durations)];
+  const title={high:'High',review:distinct.length>1?'Review length':'Review',uncertain:'Uncertain'}[note.confidence];
+  const choices=distinct.map(l=>`<button data-duration-vote="${l}" ${l===note.len||l>barEdit.maxLen(current(),current().notes.indexOf(note))?'disabled':''}>${esc(durationName(l))} · ${durations.filter(v=>v===l).length}</button>`).join('');
+  const options=[...votes].sort((a,b)=>b[1]-a[1]).map(([p,count])=>
+    `<button data-vote="${p??'none'}" ${p===note.midi?'disabled':''} title="${p===null?'Remove this note start':'Use this pitch'}">${p===null?'No attack':esc(pitchName(p))} · ${count}</button>`).join('');
+  return `<section class="vote-review" data-rank="${note.confidence}"><strong>${title} · ${votes.get(note.midi)||0} of ${readings.length} on pitch</strong>
+    <div>${options}<button data-do="reviewLoop" class="loop-review" ${playable()?'':'disabled'}>Loop bar</button></div>${choices?'<div>'+choices+'</div>':''}</section>`
+}
 function markReview(){
-  for(const n of paper.querySelectorAll('[data-review=true]')){
-    if(!n.querySelector('.uncertain'))n.insertAdjacentHTML('beforeend',`<circle class="uncertain" cx="${n.dataset.x}" cy="138" r="3.1"/>`)
+  for(const n of paper.querySelectorAll('[data-review=true],[data-confidence]')){
+    if(!n.querySelector('.uncertain'))n.insertAdjacentHTML('beforeend',`<circle class="uncertain" cx="${n.dataset.x}" cy="${+n.dataset.y>129?155:138}" r="3.1"/>`)
   }
 }
 function highlight(at=tick,b=current(),active=false){
@@ -235,6 +274,7 @@ function showInspector(b,tick){
     <div class="row actions">${note?`<button data-do="octDown" class="outline" title="Down an octave">−8va</button><button data-do="octUp" class="outline" title="Up an octave">+8va</button>`:'<button data-do="addNote" class="primary">Add note</button>'}
     ${note?.review?`<button data-do="accept" class="confirm">${icon('tick')} Confirm</button>`:note?`<button data-do="rest" class="outline">Make rest</button>`:''}
     </div>
+    ${voteReview(note)}
     <div class="drag-help">Drag a note to move it. Drag the <i></i> below it to change its length. Double-click a rest or empty staff to add a note.</div>
   </div>
   <div class="group" ${mode==='bass'?'hidden':''}>
@@ -259,7 +299,7 @@ function setLength(len){
   if(!n||len===n.len)return;
   change(()=>{
     b.notes=barEdit.resize(b,b.notes.indexOf(n),len).notes;
-    delete selected().review;
+    confirmed(selected());
     revealSubdivisions()
   })
 }
@@ -289,7 +329,7 @@ function steppedPitch(midi,step,delta,alt){
 }
 function applyStaffEdit(result,old){
   const n=result.notes[result.index];
-  if(n.at!==old.at||n.midi!==old.midi||n.len!==old.len)delete n.review;
+  if(n.at!==old.at||n.midi!==old.midi||n.len!==old.len)confirmed(n);
   const prev=snapshot();
   current().notes=result.notes;
   tick=n.at;revealSubdivisions();
@@ -353,7 +393,7 @@ function setPitch(value,length){
   if(value==null && !n)return;
   change(()=>{
     if(value==null)b.notes=b.notes.filter(x=>x!==n);
-    else if(n){n.midi=clamp(value,16,64);delete n.review}
+    else if(n){n.midi=clamp(value,16,64);confirmed(n)}
     else{
       for(const x of b.notes)if(x.at<tick&&x.at+x.len>tick)x.len=tick-x.at;
       b.notes.push({at:tick,midi:clamp(value,16,64),len:1});
@@ -383,7 +423,11 @@ function moveBar(op){
     if(op==='insert'){
       const b=current(), start=b.end;
       doc.bars.splice(++bar,0,{start,end:start+b.beats*60/doc.bpm,beats:b.beats,notes:[],chords:[],section:'',cue:''})
-    }else if(doc.bars.length>1){doc.bars.splice(bar,1);bar=Math.min(bar,doc.bars.length-1)}
+      printScore.sourceEdit(doc.printLayout,bar,true)
+    }else if(doc.bars.length>1){
+      doc.bars.splice(bar,1);printScore.sourceEdit(doc.printLayout,bar,false);
+      bar=Math.min(bar,doc.bars.length-1)
+    }
     tick=0;reflow(bar)
   },true);select(bar)
 }
@@ -584,66 +628,6 @@ function previewBar(b=current(),onDone=()=>{}){
   previewTimer=setTimeout(()=>{stopPreview();onDone()},1000*unit*b.beats*4+75)
 }
 
-// Compact four-bar rows. Each beat without a new chord gets a slash.
-function compactChords(start){
-  let body='';
-  const bars=doc.bars.slice(start,start+4);
-  const w=1080/bars.length;
-  const text=(x,y,s,size,strong,room,ital=false)=>{
-    if(!s)return '';
-    const ctx=document.createElement('canvas').getContext('2d');
-    ctx.font=(ital?'italic ':'')+(strong?'600 ':'')+size+'px '+(ital?'Georgia':'-apple-system');
-    const limit=ctx.measureText(s).width>room?` textLength="${room}" lengthAdjust="spacingAndGlyphs"`:'';
-    return `<text x="${x}" y="${y}" font-size="${size}" font-weight="${strong?650:400}" ${ital?'font-style="italic" font-family="Georgia"':''}${limit}>${esc(s)}</text>`
-  };
-  bars.forEach((b,j)=>{
-    const x=j*w, index=start+j;
-    const mark=index>0&&b.beats!==doc.bars[index-1].beats?' '+b.beats+'/4':'';
-    const label=b.section+mark;
-    const next=bars.findIndex((c,k)=>k>j&&(c.section||c.cue||c.beats!==bars[k-1].beats));
-    const room=(next<0?bars.length-j:next-j)*w-17, used=label?Math.min(label.length*10+12,room*(b.cue ? .55 : 1)):0;
-    body+=text(x+5,16,label,17,true,used);
-    body+=text(x+5+used,16,b.cue,16,false,room-used,true);
-    body+=`<path d="M${x+1} 22v31" stroke="#181817" stroke-width="1.7"/>`;
-    body+=text(x+6,35,String(index+1),12,false,23);
-    const step=(w-39)/b.beats;
-    if(!b.chords.length)body+=text(x+w/2-7,44,'–',26,false,45);
-    else for(let k=0;k<b.beats;k++){
-      const left=x+32+step*k;
-      const name=b.chords.find(c=>c.at===4*k)?.name;
-      if(name){
-        const str=name.replaceAll('#','♯').replace(/([A-G])b/g,'$1♭');
-        body+=text(left,46,str,24,true,step-1)
-      }else body+=`<path d="M${left+9} 45l9-16h4l-9 16Z" fill="#71716d"/>`;
-    }
-  });
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 58"><g font-family="-apple-system, Helvetica Neue, Arial">${body}<path d="M1079 22v31" stroke="black" stroke-width="2"/></g></svg>`;
-}
-
-function printLayout(){
-  const compact=mode==='chords';
-  const rows=numList(Math.ceil(doc.bars.length/4)).map(i=>compact?compactChords(i*4):system(i*4));
-  const first=compact?24:9, later=compact?26:10;
-  const pages=1+Math.ceil(Math.max(0,rows.length-first)/later);
-  let html=`<!doctype html><meta charset="utf-8"><style>
-    *{box-sizing:border-box}body{margin:0;color:#10100f;font:19px -apple-system,sans-serif}
-    section{width:1200px;height:1697px;padding:63px 60px 0;position:relative;overflow:hidden}
-    h1{font:48px Georgia;margin:0 0 10px;letter-spacing:-1px}
-    header{text-align:center;height:162px}header p{font-size:20px;margin:12px auto}
-    svg{display:block;width:1080px;height:${compact?58:145}px;margin-bottom:${compact?0:10}px}
-    footer{position:absolute;bottom:32px;left:60px;right:60px;display:flex;justify-content:space-between;font-size:16px;color:#565653}
-    .measure-number{fill:#494946}
-  </style>`;
-  const kind={both:'Bass + chords',chords:'Chords',bass:'Bass'}[mode];
-  for(let p=0;p<pages;p++){
-    const n=Math.ceil(rows.length/(pages-p));
-    const number=Math.min(n,p?later:first);
-    const titleSize=Math.min(48,Math.max(25,1930/doc.title.length));
-    html+=`<section>${p?'':`<header><h1 style="font-size:${titleSize}px">${esc(doc.title)}</h1><p>${[doc.artist,doc.key,doc.bpm+' BPM',doc.beats+'/4'].filter(Boolean).map(esc).join(' &nbsp; · &nbsp; ')}</p></header>`}
-    ${rows.splice(0,number).join('')}<footer><span>${esc(doc.title.slice(0,70))} &nbsp; / &nbsp; ${kind}</span><b>${p+1} / ${pages}</b></footer></section>`
-  }
-  return {html,pages,title:doc.title+' — '+kind}
-}
 function showLibrary(list){
   list.sort((a,b)=>b.time-a.time);
   pop(`<h2>My charts</h2><p>${nativeApp?'Edits are saved automatically on this Mac.':'These charts are stored in this browser. Use Save as to keep a separate file.'}</p><div class="library">
@@ -698,7 +682,8 @@ function help(){
   <p><strong>Drag a note</strong> up or down by scale steps, or sideways to move it within the bar. Hold <kbd>Option</kbd> for semitones or <kbd>Shift</kbd> to lock the drag to one direction. Press <kbd>Esc</kbd> to cancel. Double-click empty staff space to add a note.</p>
   <p>Drag the gold handle below a selected note to change its duration, or pick a note value. Longer notes use rests first, then move or shorten later notes. The bar keeps its meter. Choose the dot for a dotted note or the rest symbol to remove a note.</p>
   <p><kbd>↑</kbd> <kbd>↓</kbd> follow the snap setting. Hold Option for semitones or Shift for octaves. <kbd>←</kbd> <kbd>→</kbd> move by bar. Hold Option to move the note one grid step. Press Delete to make a rest. Labels show sounding pitch. The staff is written one octave higher.</p>
-  <p>Gold dots flag uncertain notes. <strong>Review</strong> steps through them. Edit a chord above the staff or add one by beat. Change the song details using the pencil by the title.</p>
+  <p>Cross-check and Expert use green for agreement, gold for review and red for uncertainty. Select a note to choose a reading or loop the bar. Other models use gold dots for review. <strong>Review</strong> steps through them. Edit a chord above the staff or add one by beat. Change the song details using the pencil by the title.</p>
+  <p><strong>Print layout</strong> opens an A4 score. Shift-click or drag across bars to select a passage. Click a note and press Delete to make a rest. Select a chord to edit it by beat. Paste replaces the music in bars with a matching meter. Insert copies adds the passage after your selection. Delete bar removes a printed measure. Practice bars and loops stay intact. Drag a barline for more room. Choose <strong>Section</strong> or <strong>Add text</strong>, then drag the text into place. Repeats and navigation signs are printed instructions for the player.</p>
   <p>Save as creates an editable chart linked to the original audio. Export PDF and Print use the selected view and hide review marks.</p>
   <footer><button data-do="close" class="primary">Done</button></footer>`)
 }
@@ -713,6 +698,7 @@ function command(cmd){
     case 'import':if(host.limited){modal.close();send(cmd)}else studio.options(cmd);break;
     case 'open':case 'example':case 'link':case 'library':
       modal.close();send(cmd);break;
+    case 'layout':layoutEditor.open();break;
     case 'save':send('save',{title:doc.title,chart:journal.chart()});break;
     case 'pdf':case 'print':send(cmd,nativeApp?printLayout():{});break;
     case 'cancel':send(cmd);break;
@@ -731,7 +717,15 @@ function command(cmd){
       if(p){if(mode==='chords'){mode='both';draw()}select(...p)}
       break
     }
-    case 'accept':if(n)change(()=>delete n.review);break;
+    case 'accept':if(n)change(()=>confirmed(n));break;
+    case 'reviewLoop':
+      if(playable()){
+        practice.set(bar,bar);
+        if(!solo&&!doc.direct&&!host.limited){
+          reviewLoop=bar;send('source',{bass:true,separator:studio.soloModel()})
+        }else if(practice.enabled)send('play',{time:current().start})
+      }
+      break;
     case 'prev':select(bar-1);break;
     case 'next':select(bar+1);break;
     case 'undo':case 'redo':history(cmd==='undo');break;
@@ -763,14 +757,26 @@ function command(cmd){
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');
   if(!b)return;
-  if(b.dataset.length)chooseValue(b.dataset.length);
+  if(b.dataset.durationVote!==undefined){
+    const value=Number(b.dataset.durationVote);
+    if(selected()?.durations?.includes(value))setLength(value)
+  }
+  else if(b.dataset.vote!==undefined){
+    const value=b.dataset.vote==='none'?null:Number(b.dataset.vote);
+    if(selected()?.votes?.includes(value))setPitch(value)
+  }
+  else if(b.dataset.length)chooseValue(b.dataset.length);
   else if(b.dataset.do)command(b.dataset.do);
-  else if(b.dataset.mode){mode=b.dataset.mode;draw();focusBar(bar)}
+  else if(b.dataset.mode){
+    mode=b.dataset.mode;
+    if(doc.printLayout?.mode&&doc.printLayout.mode!==mode){doc.printLayout.mode=mode;save()}
+    draw();focusBar(bar)
+  }
   else if(b.dataset.load){modal.close();send('load',{id:b.dataset.load})}
   else if(b.dataset.pos!=null)select(bar,+b.dataset.pos,false)
 });
 document.addEventListener('keydown',e=>{
-  if(!doc||modal.open||e.metaKey||e.ctrlKey||editor.active)return;
+  if(!doc||layoutEditor.active||modal.open||e.metaKey||e.ctrlKey||editor.active)return;
   if(e.target.matches('input,select,textarea')){
     if(e.key==='Enter'||e.key==='Escape')e.target.blur();return
   }
@@ -809,7 +815,9 @@ function receive(event,v){
       if(drag||!doc)return;
       if(playing&&!v.playing&&!modal.open&&!busy)journal.position(whichBar(v.time));
       playing=v.playing;stamp=v.time;transport();break;
-    case 'source':solo=v;$('#source').classList.toggle('active',solo);studio.source(v);break;
+    case 'source':solo=v;$('#source').classList.toggle('active',solo);studio.source(v);
+      if(v&&reviewLoop===bar&&practice.enabled)send('play',{time:current().start});
+      reviewLoop=null;break;
     case 'loopFailed':practice.off();break;
     case 'linked':
       duration=v.duration;stamp=0;playing=solo=false;
@@ -822,6 +830,12 @@ function receive(event,v){
       busy=true;pop(`<h2 id="stage">${event==='reviewBusy'?'Requesting advice':'Reading the recording'}</h2><p>${esc(v)}</p>
       <progress value="1" max="100"></progress><p id="workerStatus">${event==='reviewBusy'?'Reviewing the selected excerpt with OpenAI':'Processing locally on this Mac'}</p>
       <footer><button data-do="cancel" class="outline">Cancel</button></footer>`);break;
+    case 'klangioStage':
+      if(busy&&$('#workerStatus')){
+        $('#workerStatus').textContent='Klangio Bass · Stopping here won’t cancel an online job or a charge.';
+        $('button[data-do="cancel"]').textContent='Stop waiting'
+      }
+      break;
     case 'mireloStage':
       if(busy&&$('#workerStatus')){
         $('#workerStatus').textContent=v==='upload'?'Connecting to Mirelo · No credits spent yet':
@@ -834,7 +848,7 @@ function receive(event,v){
       break;
     case 'cancelled':studio.cancel();busy=false;modal.close();break;
     case 'error':
-      studio.cancel();busy=false;pop(`<h2>Couldn’t complete that step</h2><p>${esc(v)}</p><footer><button data-do="close" class="primary">Close</button></footer>`);
+      reviewLoop=null;studio.cancel();busy=false;pop(`<h2>Couldn’t complete that step</h2><p>${esc(v)}</p><footer><button data-do="close" class="primary">Close</button></footer>`);
       break;
     case 'command':
       if(!modal.open||(['undo','redo'].includes(v)&&document.activeElement.matches('input,textarea')))command(v);break;
@@ -862,8 +876,40 @@ window.verifyApp=()=>{
   mode='chords';draw();assert(!paper.querySelector('.note'),'Chords only');
   mode='bass';draw();assert(!paper.querySelector('.chord'),'Bass only');
   mode='both';draw();select(origin,0,false,true);
+  if(testing){
+    const originalPrint=JSON.stringify(doc.printLayout);
+    command('layout');
+    assert(layoutEditor.active&&$('#layoutPages .sheet'),'Print preview');
+    const before=$$('#layoutPages [data-bar]').length;
+    $('#layoutEditor [data-action=repeatStart]').click();
+    assert(JSON.stringify(doc.printLayout)!==originalPrint,'Print mark');
+    command('undo');
+    assert(JSON.stringify(doc.printLayout)===originalPrint,'Undo mark');
+    if(before<printScore.limit){
+      $('#layoutEditor [data-action=copy]').click();
+      $('#layoutEditor [data-action=insertCopies]').click();
+      assert($$('#layoutPages [data-bar]').length===before+1,'Paste print bar');
+      command('undo')
+    }
+    const slot=$('#layoutOptions [data-print-tick="0"]');
+    if(slot){
+      const name=slot.value==='Dm7'?'G7':'Dm7';
+      slot.value=name;slot.dispatchEvent(new Event('input',{bubbles:true}));
+      assert($('#layoutPages [data-bar="0"] [data-at="0"] .chord')?.textContent===name,'Printed chord');
+      command('undo')
+    }
+    const barCount=$$('#layoutPages [data-bar]').length;
+    const clear=$('#layoutOptions [data-action=clearNotes]');
+    if(clear&&!clear.disabled){
+      clear.click();
+      assert(!$('#layoutPages [data-bar="0"] .note')&&$$('#layoutPages [data-bar]').length===barCount,'Clear printed notes');
+      command('undo')
+    }
+    assert(JSON.stringify(doc)===original,'Restored arrangement');
+    layoutEditor.close()
+  }
   if(window.testMode){mode=window.testMode;draw()}
-  return 'pitch, rests, history, chord editing, bar insertion and view modes passed';
+  return 'pitch, rests, history, chord editing, bar insertion, view modes and print layout passed';
 };
 host??=createBrowserBridge(receive);
 send('ready');

@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -16,13 +17,15 @@ FILO_SHA = 'cbc792a1b6b6002a73ee0a433c0fe5e097ee728034fe2ea70b24bd06b5026e84'
 BASIC = MODELS / 'nmp.mlpackage'
 BASIC_BIN = RUNTIME / 'basicpitch'
 MUSCRIPTOR = MODELS / 'muscriptor-medium' / 'model.safetensors'
+LARGE = MODELS / 'muscriptor-large' / 'model.safetensors'
+LARGE_BYTES = 5465642136
 MUSCRIPTOR_BIN = RUNTIME / 'muscriptor' / 'bin' / 'muscriptor'
 
 
 def worker_env():
     """Local note workers need neither account credentials nor web access."""
     env = {k: os.environ[k] for k in ('HOME', 'TMPDIR', 'LANG', 'LC_ALL') if k in os.environ}
-    env.update(PATH=os.defpath, HF_HUB_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1',
+    env.update(PATH=os.defpath, BASSLINE_ROOT=str(ROOT), HF_HUB_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1',
                HF_HUB_DISABLE_IMPLICIT_TOKEN='1', PYTHONNOUSERSITE='1')
     return env
 
@@ -44,6 +47,17 @@ def catalog():
         'basicpitch': item('Basic Pitch + Bassline', os.access(BASIC_BIN, os.X_OK)
                            and (BASIC / 'Manifest.json').is_file(),
                            'Run setup/install_notes.py basicpitch with Python 3 on Mac.'),
+        'tsumugi': item('Tsumugi Bass v2', os.access(RUNTIME/'tsumugi/bin/python', os.X_OK)
+                         and (RUNTIME/'tsumugi/bass-v2.ready').is_file()
+                         and (RUNTIME/'tsumugi/tsumugi-source.zip').is_file()
+                         and has_size(MODELS/'tsumugi-bass-v2.pth', 57169753),
+                         'Run setup/Install Expert Models.command on Apple Silicon.'),
+        'crepe': item('CREPE Notes', os.access(RUNTIME/'crepe/bin/python', os.X_OK)
+                       and (RUNTIME/'crepe/ready-v1').is_file(),
+                       'Run setup/Install Expert Models.command on Apple Silicon.'),
+        'muscriptor_large': item('MuScriptor Large', os.access(MUSCRIPTOR_BIN, os.X_OK)
+                                  and has_size(LARGE, LARGE_BYTES),
+                                  'Review the model terms, then run setup/Install MuScriptor Large.command.'),
         'muscriptor': item('MuScriptor Medium', os.access(MUSCRIPTOR_BIN, os.X_OK) and MUSCRIPTOR.is_file(),
                            'Requires the MuScriptor non-commercial licence and a local Medium checkpoint.'),
     }
@@ -127,7 +141,58 @@ def _events_to_frames(events, duration, *, lead=0., low=23, high=60):
     return times, frames, attacks
 
 
-def _muscriptor_frames(audio, progress):
+def _external_frames(audio, progress, model):
+    """Run one private, offline pack on the same mono samples as Solo bass."""
+    import numpy as np
+    if model not in ('tsumugi', 'crepe'):
+        raise ValueError('Unknown note model.')
+    label = catalog()[model]['label']
+    with tempfile.TemporaryDirectory(prefix='bassline-notes-') as tmp:
+        source, target = Path(tmp)/'bass.wav', Path(tmp)/'notes.json'
+        with wave.open(str(source), 'wb') as wav:
+            wav.setparams((1,2,44100,len(audio),'NONE','not compressed'))
+            wav.writeframes(np.clip(np.rint(audio*32768), -32768, 32767).astype('<i2').tobytes())
+        command = [str(RUNTIME/model/'bin/python'), '-I', '-B', '-u',
+                   str(Path(__file__).with_name(model+'_worker.py')), str(source), str(target)]
+        message = 'Transcribing isolated bass with '+label
+        progress(0, message)
+        with subprocess.Popen(command, env=worker_env(), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as worker:
+            for line in worker.stdout:
+                if line.startswith('progress '):
+                    try:
+                        fraction=float(line.split()[1])
+                    except (ValueError, IndexError):
+                        continue
+                    if 0 <= fraction <= 1:
+                        progress(fraction, message)
+            if worker.wait() or not target.is_file():
+                raise ValueError(label+' could not run. Reinstall the model or try a shorter passage.')
+        if target.stat().st_size>32*1024*1024:
+            raise ValueError('Note results are too large. Try a shorter passage.')
+        return _timed_frames(json.loads(target.read_text()),len(audio)/44100)
+
+
+def _timed_frames(records, duration):
+    """Translate sounding MIDI events, preserving repeated attacks and silence."""
+    if not isinstance(records,list) or len(records)>max(1000, duration*100):
+        raise ValueError('Invalid note list.')
+    events=[]
+    for i,rec in enumerate(records):
+        if not isinstance(rec,dict):
+            raise ValueError('Invalid note event.')
+        pitch,start,end=(rec.get(key) for key in ('pitch','start','end'))
+        if (type(pitch) is not int or not 0<=pitch<=127 or
+                not all(type(v) in (float,int) and math.isfinite(v) for v in (start,end)) or end<=start):
+            raise ValueError('Invalid note timing or pitch.')
+        if end<=0 or start>=duration or not 16<=pitch<=64:
+            continue
+        events.extend([dict(type='start',instrument='bass',index=i,start_time=max(0.,start),pitch=pitch),
+                       dict(type='end',start_event_index=i,end_time=min(end,duration))])
+    return _events_to_frames(events,duration,low=16,high=64)
+
+
+def _muscriptor_frames(audio, progress, *, large=False):
     import numpy as np
     with tempfile.TemporaryDirectory(prefix='bassline-score-') as tmp:
         source, target = Path(tmp) / 'clip.wav', Path(tmp) / 'events.json'
@@ -142,13 +207,14 @@ def _muscriptor_frames(audio, progress):
             wav.writeframesraw(bytes(2 * lead))
             wav.writeframesraw(pcm.tobytes())
             wav.writeframes(bytes(2 * tail))
-        progress(.1, 'Transcribing the isolated bass track with MuScriptor')
-        command = [str(MUSCRIPTOR_BIN), 'transcribe', str(source), '--model', str(MUSCRIPTOR),
+        size = 'Large' if large else 'Medium'
+        progress(.1, 'Transcribing the isolated bass track with MuScriptor '+size)
+        command = [str(MUSCRIPTOR_BIN), 'transcribe', str(source), '--model', str(LARGE if large else MUSCRIPTOR),
                    '--format', 'json', '--output', str(target)]
         result = subprocess.run(command, env=worker_env(), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL)
         if result.returncode or not target.exists():
-            raise RuntimeError('MuScriptor could not run. Check the local Medium model and runtime.')
+            raise RuntimeError(f'MuScriptor could not run. Check the local {size} model and runtime.')
         return _events_to_frames(json.loads(target.read_text()), len(audio) / 44100, lead=lead / 44100)
 
 
@@ -262,8 +328,9 @@ def _quantize(audio, bars, division, detections, model):
         bar['notes'] = []
         cells.extend((bar, i*tick, bar['start'] + i*width, width) for i in range(count))
 
-    if model in ('muscriptor', 'mirelo'):
-        ticks = _event_ticks(audio, cells, *detections, low=16 if model=='mirelo' else 23)
+    if model in ('muscriptor', 'muscriptor_large', 'mirelo', 'klangio', 'tsumugi', 'crepe'):
+        low = 23 if model in ('muscriptor', 'muscriptor_large') else 16
+        ticks = _event_ticks(audio, cells, *detections, low=low)
     else:
         ticks = _hybrid(audio, cells, *detections, filo=model == 'filobass')
     for i, pitch, onset, review in ticks:
@@ -292,6 +359,13 @@ def transcribe(bass, bars, division, model, progress):
         raise ValueError(option['reason'])
     progress(0, 'Loading ' + option['label'])
     detect = dict(basicpitch=_basic_frames, filobass=_filo_frames, muscriptor=_muscriptor_frames)
-    result = detect[model](bass, lambda x, text: progress(.96*x, text))
+    def report(x, text):
+        progress(.96*x, text)
+    if model in ('tsumugi', 'crepe'):
+        result = _external_frames(bass, report, model)
+    elif model == 'muscriptor_large':
+        result = _muscriptor_frames(bass, report, large=True)
+    else:
+        result = detect[model](bass, report)
     _quantize(bass, bars, division, result, model)
     progress(1., 'Fitted notes to the bar lines')

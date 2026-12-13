@@ -23,7 +23,7 @@ EXAMPLE = ROOT / 'examples' / 'Practice Groove.wav'
 MAX_UPLOAD = 512 * 1024**2
 MAX_JOBS = 4
 ASSETS = {name: 'application/javascript' for name in
-          ('app.js', 'studio.js', 'practice.js', 'loop.js', 'rhythm.js', 'score.js', 'staff.js',
+          ('app.js', 'print.js', 'layout.js', 'studio.js', 'practice.js', 'loop.js', 'rhythm.js', 'score.js', 'staff.js',
            'browser.js', 'playback.js', 'example.js', 'draft.js')}
 ASSETS.update({'style.css': 'text/css', 'mark.png': 'image/png',
                'music-glyphs-OFL.txt': 'text/plain'})
@@ -62,7 +62,7 @@ def options(raw):
         elif key == 'separator':
             valid = value in ('umx', 'umx_refined', 'demucs', 'roformer', 'ensemble', 'direct')
         elif key == 'noteModel':
-            valid = value in ('bassline','basicpitch','filobass','muscriptor','consensus')
+            valid = value in ('bassline','basicpitch','filobass','tsumugi','crepe','muscriptor','muscriptor_large','consensus','expert')
         elif key == 'beatModel':
             valid = value in ('classic','beatthis')
         elif key == 'chordModel':

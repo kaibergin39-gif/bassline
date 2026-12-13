@@ -348,6 +348,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
     var pending:URL?
     var ready=false
     var docID = UUID().uuidString
+    private static let a4 = CGRect(x:0, y:0, width:210 * 72 / 25.4, height:297 * 72 / 25.4)
     var printing:WKWebView?
     var pdfTarget:URL?
     var pages=0
@@ -413,15 +414,24 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             }
         }
         let sep=("","","")
-        add("Bassline",[("About Bassline","orderFrontStandardAboutPanel:",""),("Mirelo Account…","@mireloSetup",","),sep,("Hide Bassline","hide:","h"),("Quit Bassline","terminate:","q")])
-        add("File",[("Import Audio…","@import","o"),("Open Chart…","@open","O"),("My Charts","@library","l"),sep,("Save Chart As…","@save","s"),("Export PDF…","@pdf","e"),("Print…","@print","p"),sep,("Close","performClose:","w")])
+        add("Bassline",[("About Bassline","orderFrontStandardAboutPanel:",""),("Mirelo Account…","@mireloSetup",","),("Klangio Account…","@klangioSetup",""),sep,("Hide Bassline","hide:","h"),("Quit Bassline","terminate:","q")])
+        add("File",[("Import Audio…","@import","o"),("Open Chart…","@open","O"),("My Charts","@library","l"),sep,("Save Chart As…","@save","s"),("Print Layout…","@layout",""),("Export PDF…","@pdf","e"),("Print…","@print","p"),sep,("Close","performClose:","w")])
         add("Edit",[("Undo","@undo","z"),("Redo","@redo","Z"),sep,("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")])
         add("Window",[("Minimize","performMiniaturize:","m"),("Zoom","performZoom:","")])
         NSApp.mainMenu=main
     }
     @objc func command(_ item:NSMenuItem){
         guard let cmd=item.representedObject as? String else {return}
-        if cmd=="mireloSetup" {mireloSetup()} else {send("command",cmd)}
+        if cmd=="mireloSetup" {mireloSetup()}
+        else if cmd=="klangioSetup" {klangioSetup()}
+        else {send("command",cmd)}
+    }
+    func klangioSetup(){
+        guard !verify,window.attachedSheet==nil,task==nil else {return}
+        KlangioAccount.setup(in:window){ [weak self] message in
+            if let message=message {self?.send("toast",message)}
+            self?.discover()
+        }
     }
     func mireloSetup(){
         guard !verify,window.attachedSheet==nil,task==nil else {return}
@@ -458,6 +468,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             p.arguments=["-E","-s","-B",resources.appendingPathComponent("engine/catalogue.py").path]
             var env=workerEnvironment()
             if self.reviewKey != nil {env["BASSLINE_ENABLE_REVIEW"]="1"}
+            env["BASSLINE_KLANGIO"] = !verify && KlangioAccount.configured ? "ready" : "missing"
             env["BASSLINE_MIRELO"] = !verify && MireloAccount.configured ? "ready" : "missing"
             p.environment=env
             p.standardOutput=stdout
@@ -495,6 +506,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             else {openReference()}
         case "engines": discover()
         case "mireloSetup": mireloSetup()
+        case "klangioSetup": klangioSetup()
         case "import","open","link": choose(cmd,data["options"] as? Obj ?? [:])
         case "example": openReference()
         case "library": list()
@@ -670,6 +682,12 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             fail("Connect your API key in Bassline → Mirelo Account before using Mirelo.")
             return
         }
+        let useKlangio=options["noteModel"] as? String == "klangio"
+        guard !useKlangio || (!verify && !review && !stemOnly && KlangioAccount.configured) else {
+            fail("Connect your API key in Bassline → Klangio Account before using Klangio.")
+            return
+        }
+        let klangio=useKlangio ? KlangioJob(url:url,options:options) : nil
         let mirelo=online ? MireloJob(url:url,options:options) : nil
         if !stemOnly {player?.pause();tellTime()}
         let out=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString+".basschart")
@@ -679,12 +697,15 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                      url.path,out.path,stemFile(url,model).path,String(decoding:settings,as:UTF8.self)]
         var env=workerEnvironment()
         if review {env["BASSLINE_ENABLE_REVIEW"]="1"}
+        env["BASSLINE_KLANGIO"]=useKlangio ? "ready" : nil
+        env["BASSLINE_KLANGIO_CACHE"]=useKlangio ? cache.deletingLastPathComponent().appendingPathComponent("Klangio").path : nil
         env["BASSLINE_MIRELO"]=online ? "ready" : nil
         env["BASSLINE_MIRELO_CACHE"]=online ? cache.deletingLastPathComponent().appendingPathComponent("Mirelo").path : nil
         p.environment=env
         let reviewInput=review ? Pipe() : nil
         if let pipe=reviewInput {p.standardInput=pipe}
         else if let job=mirelo {p.standardInput=job.input}
+        else if let job=klangio {p.standardInput=job.input}
         else {p.standardInput=FileHandle.nullDevice}
         p.standardOutput=stdout;p.standardError=stderr
         task=p
@@ -714,7 +735,10 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                 self.task=nil
                 if p.terminationStatus != 0 {
                     let why:String
-                    if online {
+                    if useKlangio {
+                        why=last.hasPrefix("klangio.KlangioError: ") ? String(last.dropFirst("klangio.KlangioError: ".count)) :
+                            "Klangio couldn’t return a chart. Check usage before retrying."
+                    } else if online {
                         why=last.hasPrefix("mirelo.MireloError: ") ? String(last.dropFirst("mirelo.MireloError: ".count)) :
                             "Mirelo couldn’t return a chart. Check usage before retrying."
                     } else if review {why="Check the review settings, API access and billing."}
@@ -782,10 +806,11 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         }
     }
     func pdf(_ data:Obj,_ url:URL?){
-        guard let html=data["html"] as? String,let count=data["pages"] as? Int,(1...200).contains(count) else {return}
+        guard let html=data["html"] as? String,let count=data["pages"] as? Int,count>0 else {return}
+        guard count<=200 else {fail("This layout exceeds 200 pages. Fit more bars per line or reduce the line spacing.");return}
         pdfTarget=url;pages=count;outputPage=0
         pdfData=NSMutableData()
-        var box=CGRect(x:0,y:0,width:595.276,height:841.89)
+        var box=Self.a4
         guard let consumer=CGDataConsumer(data:pdfData),let ctx=CGContext(consumer:consumer,mediaBox:&box,nil) else {
             fail("Couldn’t create the PDF.");return
         }
@@ -814,7 +839,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             }
             ctx.beginPDFPage(nil)
             ctx.saveGState()
-            ctx.concatenate(first.getDrawingTransform(.mediaBox,rect:CGRect(x:0,y:0,width:595.276,height:841.89),rotate:0,preserveAspectRatio:true))
+            ctx.concatenate(first.getDrawingTransform(.mediaBox,rect:Self.a4,rotate:0,preserveAspectRatio:true))
             ctx.drawPDFPage(first)
             ctx.restoreGState()
             ctx.endPDFPage()
@@ -828,10 +853,17 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                     self.send("toast","Exported "+url.lastPathComponent)
                     if verify {print("Verified \(self.pages) PDF pages");exit(0)}
                 } catch {self.fail(error.localizedDescription)}
-            } else if let output=PDFDocument(data:self.pdfData as Data),
-                      let job=output.printOperation(for:NSPrintInfo.shared,scalingMode:.pageScaleToFit,autoRotate:true){
+            } else {
+                // Use the PDF's portrait page size without changing other print jobs.
+                let info = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo()
+                info.paperSize = Self.a4.size
+                info.orientation = .portrait
+                info.scalingFactor = 1
+                guard let output=PDFDocument(data:self.pdfData as Data),
+                      let job=output.printOperation(for:info,scalingMode:.pageScaleToFit,autoRotate:false)
+                else {self.fail("Couldn’t start a print job. Try Export PDF.");return}
                 job.run()
-            } else {self.fail("Couldn’t start a print job. Try Export PDF.")}
+            }
         }
     }
     func checkOptions()->Obj {

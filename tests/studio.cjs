@@ -40,6 +40,13 @@ async function exercise(page,entry,limited){
     await page.waitForSelector('[name=separator] option[value=umx_refined]:enabled',{state:'attached'});
     if(await page.locator('[name=noteModel] option[value=basicpitch]:enabled').count())noteModel='basicpitch';
     assert.equal(await page.locator('[name=noteModel] option[value=mirelo]').count(),0);
+    assert.equal(await page.locator('option[value=klangio]').count(),0);
+    for(const m of ['tsumugi','crepe','expert','muscriptor_large']){
+      assert.equal(await page.locator('[name=noteModel] option[value='+m+']').count(),1)
+    }
+    await page.click('[data-profile=Expert]');
+    assert.equal(await page.inputValue('[name=noteModel]'),'expert');
+    assert.match(await page.textContent('#presetHelp'),/Tsumugi Bass v2/);
     await capture('engines');
     await page.click('[data-profile=Maximum]');
     if(noteModel==='basicpitch')assert.equal(await page.inputValue('[name=noteModel]'),'consensus');

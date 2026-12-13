@@ -36,6 +36,8 @@ else:
 # Hugging Face MuScriptor/muscriptor-medium, f32236969308476e01fd3aae67357de5feb05a2d.
 MEDIUM_BYTES = 1228144472
 MEDIUM_SHA256 = 'ac80adbdf85d87231735fd948af7013441c0afced316c4e9067fd5d8a7fb97ec'
+# Hugging Face MuScriptor/muscriptor-large, 8809fdfbed2affa7ade94a7059e746e3880720e7.
+LARGE_SHA256 = 'ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397'
 MUSCRIPTOR_VERSION = '0.4.0'
 
 
@@ -129,22 +131,25 @@ def _test_medium(checkpoint):
         raise SystemExit('MuScriptor did not return a note list. The model was not activated.')
 
 
-def muscriptor(source):
+def muscriptor(source, *, large=False):
+    size = 'Large' if large else 'Medium'
+    expected = LARGE_SHA256 if large else MEDIUM_SHA256
+    length = notes.LARGE_BYTES if large else MEDIUM_BYTES
+    target = notes.LARGE if large else notes.MUSCRIPTOR
     if not source or not source.is_file() or source.suffix != '.safetensors':
-        raise SystemExit('Choose model.safetensors from the MuScriptor Medium Files tab.')
-    if source.stat().st_size != MEDIUM_BYTES:
-        raise SystemExit('This file does not match MuScriptor Medium (1.23 GB). '
+        raise SystemExit(f'Choose model.safetensors from the MuScriptor {size} Files tab.')
+    if source.stat().st_size != length:
+        raise SystemExit(f'This file does not match MuScriptor {size} ({length/1e9:.2f} GB). '
                          'Check the model size and wait for the download to finish.')
-    target = notes.MUSCRIPTOR
     target.parent.mkdir(parents=True, exist_ok=True)
     # The package infers the architecture from the path. Generic Downloads/model.safetensors
-    # defaults to Large. Stage inside muscriptor-medium before trying to load the file.
+    # defaults to Large. Stage inside the size-specific directory before trying to load the file.
     with tempfile.TemporaryDirectory(dir=target.parent, prefix='.setup-') as tmp:
         staged = Path(tmp) / target.name
-        print('Checking your download against the published MuScriptor Medium checksum…')
+        print(f'Checking the MuScriptor {size} checksum…')
         shutil.copyfile(source, staged)
-        if _checksum(staged) != MEDIUM_SHA256:
-            raise SystemExit('The file does not match the verified Medium release. '
+        if _checksum(staged) != expected:
+            raise SystemExit(f'The file does not match the verified {size} release. '
                              'Check the download before trying again.')
         _muscriptor_runtime()
         print('Testing local transcription with two generated tones. This can take a minute…')
@@ -154,7 +159,7 @@ def muscriptor(source):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('model', choices=('basicpitch', 'filobass', 'muscriptor'))
+    parser.add_argument('model', choices=('basicpitch', 'filobass', 'muscriptor', 'muscriptor_large'))
     parser.add_argument('--weights', type=Path)
     args = parser.parse_args()
     notes.MODELS.mkdir(parents=True, exist_ok=True)
@@ -164,11 +169,11 @@ if __name__ == '__main__':
     elif args.model == 'filobass':
         filobass()
     else:
-        muscriptor(args.weights)
+        muscriptor(args.weights, large=args.model=='muscriptor_large')
     info = notes.catalog()[args.model]
     if not info['available']:
         raise SystemExit(info['reason'])
     print(info['label'] + ' is installed. In Bassline, open Transcribe again → '
           'Model availability → Refresh status.')
-    if args.model == 'muscriptor':
-        print('Select MuScriptor Medium under Bass notes.')
+    if args.model.startswith('muscriptor'):
+        print('Select '+info['label']+' under Bass notes.')
