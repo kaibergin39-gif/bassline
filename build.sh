@@ -12,7 +12,7 @@ stage="$(mktemp -d "${TMPDIR:-/private/tmp}/bassline-build.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Bassline.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources" tmp/swift-cache
-swiftc -O -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/LoopAudio.swift native/MireloAccount.swift native/MireloJob.swift native/KlangioAccount.swift native/KlangioJob.swift -o "$app/MacOS/Bassline"
+swiftc -O -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/ChartLibrary.swift native/LoopAudio.swift native/MireloAccount.swift native/MireloJob.swift native/KlangioAccount.swift native/KlangioJob.swift -o "$app/MacOS/Bassline"
 cp native/Info.plist "$app/"
 cp native/Bassline.icns "$app/Resources/"
 mkdir -p "$app/Resources"/{engine,web,examples}

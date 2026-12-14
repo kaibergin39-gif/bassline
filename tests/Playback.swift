@@ -1,5 +1,5 @@
-// Build alongside native/main.swift and native/LoopAudio.swift with -D LOOP_TESTS. No app, user
-// library, notification timer or user volume settings are involved.
+// Build with -D LOOP_TESTS as shown in docs/testing.md. The checks run without
+// opening the app, accessing the user library or changing the system volume.
 import AVFoundation
 import Foundation
 

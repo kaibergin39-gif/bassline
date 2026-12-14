@@ -2,7 +2,7 @@
 
 // The start window and the chart browser share one list. The host owns the
 // saved charts and preferences. Only a short score excerpt is rendered here.
-function createDashboard({open,close,choose,importSong,pref,favourite}){
+function createDashboard({open,close,choose,importSong,pref,favourite,askDelete}){
   const root=document.getElementById('dashboard');
   const find=s=>root.querySelector(s);
   const mark=document.querySelector('header img')?.outerHTML||'';
@@ -146,6 +146,7 @@ function createDashboard({open,close,choose,importSong,pref,favourite}){
       <div>${glyph(row.loop?'loop':'recent')}<span class="resume-info">${describe(row)}</span></div></div>
       ${action('load','Open chart '+glyph('arrow'),'primary')}
       ${action('print',glyph('layout')+'Open in Print layout','outline')}
+      ${action('delete',glyph('trash')+'Delete chart…','delete-chart')}
       <div class="provenance">${models?'<p>'+esc(models)+'</p>':''}${edited?'<p>Edited '+esc(edited)+'</p>':''}</div>`
   }
   function results(){
@@ -164,6 +165,28 @@ function createDashboard({open,close,choose,importSong,pref,favourite}){
       <h3>${!ready?'Loading charts…':rows.length?'No matching charts':'Your first chart starts here'}</h3>
       ${!ready?'':rows.length?action('clear','Show all charts','outline'):action('new',glyph('add')+'New song','primary')}</div>`;
     detail()
+  }
+  function removed(id){
+    if(lastClosed===id)lastClosed=null;
+    if(currentId===id){
+      currentId=null;
+      const back=find('.libtop [data-action=back]');
+      if(back){
+        back.dataset.action='home';
+        back.innerHTML=glyph('prev')+'Start window'
+      }
+    }
+    const position=visible.findIndex(r=>r.id===id);
+    if(rows[selected]?.id===id)selected=(visible[position+1]||visible[position-1])?.index??null;
+    rows=rows.filter(r=>r.id!==id);
+    const next=rows.find(r=>r.index===selected);
+    rows.forEach((r,i)=>r.index=i);
+    selected=next?.index??null;
+    if(view==='library'){
+      sidebar();results();
+      find('input[type=search]').focus({preventScroll:true});
+      find('.librow[data-selected=true]')?.scrollIntoView({block:'nearest'})
+    }else if(view==='home')recents()
   }
   function library(){
     root.innerHTML=`<div class="lib">
@@ -230,6 +253,7 @@ function createDashboard({open,close,choose,importSong,pref,favourite}){
       case 'load':case 'print':if(row)open(row.id,button.dataset.action==='print');break;
       case 'select':select(index);break;
       case 'star':toggle(row);break;
+      case 'delete':if(row)askDelete(row);break;
       case 'filter':
         filterBy(+button.dataset.filter);find('.sidebar [aria-pressed=true]').focus({preventScroll:true});break;
       case 'clear':filterBy(0);find('input[type=search]').focus();break;
@@ -290,7 +314,7 @@ function createDashboard({open,close,choose,importSong,pref,favourite}){
     else if(view==='home')recents()
   }
   return {
-    show,hide,update,
+    show,hide,update,removed,
     current(id,enabled){currentId=id??null;lastClosed=null;if(typeof enabled==='boolean')showStart=enabled},
     closed(){lastClosed=currentId;currentId=null},
     get view(){return view},get active(){return !!view}

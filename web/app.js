@@ -60,9 +60,9 @@ const practice=installPracticeLoop();
 const journal=practiceJournal();
 const studio=createStudio();
 const layoutEditor=createLayoutEditor();
-let currentId=null,printAfterLoad=null,closing=false,closedAtLaunch=false;
+let currentId=null,printAfterLoad=null,closing=false,closedAtLaunch=false,deleting=null;
 const dashboard=createDashboard({
-  open:openSaved,close:returnToEditor,choose:()=>command('open'),importSong:()=>command('import'),
+  open:openSaved,close:returnToEditor,askDelete,choose:()=>command('open'),importSong:()=>command('import'),
   pref:enabled=>send('startupPreference',{enabled}),
   favourite:(id,value)=>send('favourite',{id,value})
 });
@@ -71,7 +71,13 @@ function notify(text){
   flash=setTimeout(()=>$('#toast').hidden=true,3200)
 }
 function pop(content){
-  modal.innerHTML=content;if(!modal.open)modal.showModal()
+  modal.removeAttribute('aria-labelledby');modal.removeAttribute('aria-describedby');
+  modal.innerHTML=content;
+  if(modal.querySelector('#deleteChart')){
+    modal.setAttribute('aria-labelledby','deleteTitle');
+    modal.setAttribute('aria-describedby','deleteDetails deleteWhat deleteKeep')
+  }
+  if(!modal.open)modal.showModal()
 }
 function cleanup(d){
   if(!Array.isArray(d.bars)||!d.bars.length||d.bars.length>5000||!Number.isFinite(d.bpm)||d.bpm<10||d.bpm>500)throw Error('Missing tempo or bars');
@@ -698,14 +704,52 @@ function closeSong(){
   document.body.inert=true;
   send('closeSong',{id:currentId,chart:demo?null:journal.chart()})
 }
-function songClosed(){
+function clearEditor(){
   document.body.inert=false;
   closing=closedAtLaunch=playing=false;
   layoutEditor.close();studio.reset();stopPreview();
   currentId=printAfterLoad=doc=playhead=waveform=null;
   undos=[];redos=[];clipboard=null;duration=stamp=0;
   paper.replaceChildren();$('#inspector').replaceChildren();
-  dashboard.closed();showDashboard('home')
+}
+function songClosed(){
+  clearEditor();dashboard.closed();showDashboard('home')
+}
+function askDelete({id,title,artist,bpm,count,time}){
+  if(modal.open||closing||busy||deleting||dashboard.view!=='library')return;
+  const edited=time?'Edited '+new Date(time).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'';
+  const details=[artist,count+(count===1?' bar':' bars'),bpm&&bpm+' BPM',edited].filter(Boolean).join(' · ');
+  $('#toast').hidden=true;
+  const action=nativeApp?'Move to Trash':'Delete chart';
+  const what=nativeApp?
+    'The chart, print layout and practice log will move to the Trash. Bassline will remove cached bass tracks used only by this chart.':
+    'This permanently deletes the chart, print layout and practice log from this browser. The saved audio copy is removed if no other chart uses it.';
+  pop(`<section id="deleteChart">
+    <div class="delete-heading">${icon('trash')}<h2 id="deleteTitle">Delete this chart?</h2></div>
+    <div class="delete-details" id="deleteDetails"><strong>${esc(title)}</strong><small>${esc(details)}</small></div>
+    <p id="deleteWhat">${id===currentId&&!closedAtLaunch?'This will close the open chart. ':''}${what}</p>
+    <p id="deleteKeep">Your original recording and exported files stay untouched.</p>
+    <footer><button type="button" class="outline" data-do="close" autofocus>Cancel</button>
+    <button type="button" data-do="confirmDelete">${action}</button></footer></section>`);
+  // Bind the immutable row shown in the dialog, even if a save refreshes the list.
+  const confirm=$('#deleteChart [data-do=confirmDelete]');
+  confirm.onclick=e=>{
+    e.stopPropagation();
+    if(deleting||!modal.open||!modal.contains(confirm)||dashboard.view!=='library')return;
+    deleting=id;
+    for(const button of modal.querySelectorAll('button'))button.disabled=true;
+    confirm.textContent=nativeApp?'Moving…':'Deleting…';
+    send('deleteChart',{id,title,time})
+  }
+}
+function chartDeleted({id,cleanupIncomplete}){
+  if(!deleting||deleting!==id)return;
+  deleting=null;
+  modal.close();
+  if(id===currentId)clearEditor();
+  dashboard.removed(id);send('library');
+  notify(cleanupIncomplete?'Chart moved to Trash. Some cached bass tracks could not be removed.':
+    nativeApp?'Chart moved to Trash':'Chart deleted')
 }
 const meterOptions=b=>numList(7,2).map(i=>opt(i,i+'/4',b)).join('');
 function settings(){
@@ -742,7 +786,7 @@ modal.onsubmit=e=>{
   }
   modal.close()
 };
-modal.oncancel=e=>{if(busy){e.preventDefault();send('cancel')}};
+modal.oncancel=e=>{if(deleting){e.preventDefault();return}if(busy){e.preventDefault();send('cancel')}};
 function help(){
   pop(`<h2>Using Bassline</h2>
   ${nativeApp?'':'<p>Browser charts are separate from the Mac app. Use <strong>Save as</strong> and <strong>My charts → Open chart</strong> to move a chart. Choose <strong>Link recording</strong> to reconnect its audio. For a PDF, choose Save as PDF in the print dialog.</p>'}
@@ -765,7 +809,7 @@ function help(){
 function command(cmd){
   if(editor.active)editor.cancel();
   if(practice.active)practice.cancel();
-  if(closing||busy&&cmd!=='cancel')return;
+  if(deleting||closing||busy&&cmd!=='cancel')return;
   if((dashboard.active||!doc)&&!['home','library','example','import','open','close','cancel','help'].includes(cmd))return;
   if(['save','pdf','print','open','import','library','home','closeSong','practice','layout'].includes(cmd))document.activeElement?.blur();
   const n=doc&&selected();
@@ -929,8 +973,9 @@ function receive(event,v){
     case 'toast':notify(v);break;
     case 'library':if(dashboard.active)dashboard.update(v);break;
     case 'songClosed':songClosed();break;
+    case 'chartDeleted':chartDeleted(v);break;
     case 'droppedAudio':
-      if(busy||closing){send('discardDrop');break}
+      if(busy||closing||deleting||modal.open&&$('#deleteChart')){send('discardDrop');break}
       if(modal.open&&$('#engines')?.attachDrop)$('#engines').attachDrop(v);
       else studio.options('import',v);
       break;
@@ -956,6 +1001,7 @@ function receive(event,v){
       break;
     case 'cancelled':studio.cancel();busy=false;modal.close();break;
     case 'error':
+      if(deleting){deleting=null;send('library')}
       printAfterLoad=null;
       if(closing){document.body.inert=false;closing=false}
       if(!doc){document.body.classList.remove('booting');if(!dashboard.active)showDashboard('home')}

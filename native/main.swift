@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 typealias Obj = [String:Any]
 let fm = FileManager.default
-#if STAFF_TESTS || STUDIO_TESTS || SECURITY_TESTS
+#if LIBRARY_TESTS || STAFF_TESTS || STUDIO_TESTS || SECURITY_TESTS
 let resources = URL(fileURLWithPath: fm.currentDirectoryPath)
 let verify = true
 #else
@@ -145,13 +145,6 @@ func librarySummary(_ doc:Obj) -> Obj? {
             "bar":bar,"first":first,"last":last,"enabled":enabled,
             "speed":state["speed"] as? Double ?? 1,"engines":engines,
             "previewStart":start,"preview":excerpt,"section":text(section,128)]
-}
-
-func stemFile(_ audio:URL,_ model:String="umx") -> URL {
-    let a = try? fm.attributesOfItem(atPath:audio.path)
-    let id = audio.path + String(describing:a?[.modificationDate]) + String(describing:a?[.size]) + (model=="umx" ? "" : "|"+model)
-    let hash = SHA256.hash(data:Data(id.utf8)).prefix(16).map{String(format:"%02x",$0)}.joined()
-    return cache.appendingPathComponent(hash+".wav")
 }
 
 // Keep the full recording ready for ordinary playback. For a practice loop,
@@ -406,6 +399,14 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
     var pending:URL?
     private var droppedAudio:URL?
     private var hasSong=false
+    private var persisted=false
+    private var deletingChart=false
+    private let library=ChartLibrary(folder:store,stems:cache,defaults:.standard){ id,chart in
+        guard let path=UserDefaults.standard.string(forKey:"recording."+id),
+              path.hasPrefix("/"), !path.hasPrefix("//"),
+              extensions.contains(URL(fileURLWithPath:path).pathExtension.lowercased()) else {return nil}
+        return URL(fileURLWithPath:path)
+    }
     private var listGeneration=0
     private let libraryQueue=DispatchQueue(label:"local.bassline.library",qos:.userInitiated)
     private var showStart:Bool {
@@ -550,6 +551,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         guard message.webView===web, message.frameInfo.isMainFrame, isEditor(web.url),
               isEditor(message.frameInfo.request.url), let data=message.body as? Obj,
               let cmd=data["cmd"] as? String else {return}
+        guard !deletingChart else {return}
         switch cmd {
         case "ready":
             ready=true
@@ -573,6 +575,14 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         case "import","open","link": choose(cmd,data["options"] as? Obj ?? [:])
         case "example": openReference()
         case "library": list()
+        case "deleteChart":
+            guard !verify,web.url?.standardizedFileURL==resources.appendingPathComponent("web/index.html").standardizedFileURL,
+                  let id=data["id"] as? String,let title=data["title"] as? String,let time=data["time"] as? Double,
+                  task==nil,printing==nil,window.attachedSheet==nil else {
+                fail("Couldn’t delete this chart. Wait for any other operation to finish and try again.")
+                return
+            }
+            deleteChart(id,title,time)
         case "startupPreference":
             if !verify,let enabled=data["enabled"] as? Bool {UserDefaults.standard.set(enabled,forKey:"showStart")}
         case "songResumed":
@@ -604,7 +614,13 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             if !verify,var object=data["chart"] as? Obj,let file=internalURL(docID) {
                 do {
                     object.removeValue(forKey:"audioPath")
+                    if persisted && !fm.fileExists(atPath:file.path) {
+                        fail("The chart is no longer in My charts. Use Save as to keep your changes.")
+                        return
+                    }
                     try encode(object).write(to:file,options:.atomic)
+                    if !persisted {library.remember(docID,audioURL)}
+                    persisted=true
                     UserDefaults.standard.set(audioURL?.path,forKey:"recording."+docID)
                     UserDefaults.standard.set(docID,forKey:"current")
                     if !closing {
@@ -646,6 +662,36 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         guard UUID(uuidString:id) != nil else {return nil}
         return store.appendingPathComponent(id+".basschart")
     }
+    private func deleteChart(_ id:String,_ title:String,_ time:Double){
+        deletingChart=true
+        listGeneration += 1
+        let deletingOpen=hasSong && id==docID
+        let keepAudio=deletingOpen ? nil:audioURL
+        let library=self.library
+        libraryQueue.async {
+            do {
+                let complete=try library.delete(id:id,title:title,editedMS:time,otherAudio:keepAudio) { file in
+                    try fm.trashItem(at:file,resultingItemURL:nil)
+                }
+                DispatchQueue.main.async {
+                    self.deletingChart=false
+                    if deletingOpen {
+                        self.prepare(nil)
+                        self.audioURL=nil;self.droppedAudio=nil;self.hasSong=false;self.persisted=false
+                    }
+                    self.send("chartDeleted",["id":id,"cleanupIncomplete":!complete])
+                }
+            } catch {
+                let message=error is ChartLibrary.DeleteError ?
+                    "This chart changed or is no longer available. Check the refreshed list and try again." :
+                    "Couldn’t move the chart to the Trash. The chart and its files are still in place."
+                DispatchQueue.main.async {
+                    self.deletingChart=false
+                    self.fail(message)
+                }
+            }
+        }
+    }
     func list(){
         // File I/O and JSON decoding must not stall playback, scrolling or edits.
         listGeneration += 1
@@ -685,13 +731,14 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             if action=="link" {
                 guard let p=try? AVAudioPlayer(contentsOf:url) else {self.fail("Couldn’t read this recording.");return}
                 self.audioURL=url;self.prepare(p)
+                if self.persisted && !verify {self.library.remember(self.docID,url)}
                 self.send("linked",["path":url.lastPathComponent,"duration":p.duration])
             } else if action=="import" {self.run(url,options)}
             else {self.openURL(url)}
         }
     }
     func openURL(_ url:URL){
-        guard url.isFileURL,task==nil,printing==nil else {return}
+        guard !deletingChart,url.isFileURL,task==nil,printing==nil else {return}
         if url.pathExtension.lowercased()=="basschart" {load(url)}
         else if extensions.contains(url.pathExtension.lowercased()) {
             // Only the name is exposed before the user chooses the models.
@@ -721,7 +768,8 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             rate=1
             prepare(audioURL.flatMap{try? AVAudioPlayer(contentsOf:$0)})
             docID=existing ?? UUID().uuidString
-            hasSong=true;droppedAudio=nil
+            hasSong=true;droppedAudio=nil;persisted=existing != nil
+            if !verify && persisted {library.remember(docID,audioURL)}
             if example {object["reference"]=true}
             if !verify {
                 if !startup {UserDefaults.standard.removeObject(forKey:"songClosed")}
@@ -1058,7 +1106,9 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         }
     }
 }
-#if SECURITY_TESTS
+#if LIBRARY_TESTS
+try runChartLibraryTests()
+#elseif SECURITY_TESTS
 try runNativeSecurityTests()
 #elseif LOOP_TESTS
 try runPlaybackTests()

@@ -21,12 +21,14 @@ BASSLINE_TEST_NOTES=basicpitch,filobass,tsumugi,crepe .venv/bin/python3 -B -m un
 ```sh
 set -e
 mkdir -p tmp/swift-cache
-for test in SECURITY_TESTS:NativeSecurity STUDIO_TESTS:Studio STAFF_TESTS:StaffGestures LOOP_TESTS:Playback; do
+for test in LIBRARY_TESTS:ChartLibraryTests SECURITY_TESTS:NativeSecurity STUDIO_TESTS:Studio STAFF_TESTS:StaffGestures LOOP_TESTS:Playback; do
     name="${test#*:}"
-    swiftc -D "${test%:*}" -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/LoopAudio.swift native/MireloAccount.swift native/MireloJob.swift native/KlangioAccount.swift native/KlangioJob.swift "tests/$name.swift" -o "tmp/check-$name"
+    swiftc -D "${test%:*}" -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/ChartLibrary.swift native/LoopAudio.swift native/MireloAccount.swift native/MireloJob.swift native/KlangioAccount.swift native/KlangioJob.swift "tests/$name.swift" -o "tmp/check-$name"
     "./tmp/check-$name" --verify
 done
 ```
+
+The library suite uses temporary charts, its own preferences and a temporary directory in place of Trash. It checks stale selections, failed moves, shared stems, moved recordings and symlink protection.
 
 ## Browser checks
 
@@ -35,12 +37,14 @@ Use Node.js with Playwright and its Chromium browser available for these tests. 
 ```sh
 set -e
 .venv/bin/python3 browser/package.py
-for suite in score print-score print-music rhythm draft playback browser studio expert staff-drag loop print-layout print-edit print-transport dashboard; do
+for suite in score print-score print-music rhythm draft playback browser studio expert staff-drag loop print-layout print-edit print-transport dashboard delete-chart; do
     node "tests/$suite.cjs"
 done
 ```
 
 The dashboard suite runs the standalone file in a temporary browser profile. It checks a loop across Practice and Print, restores a paused chart after a reload and simulates a failed save during Close song. The print transport suite checks copied bars, gaps in the source audio and clean PDF output.
+
+The deletion suite creates two charts from a generated recording in a disposable browser profile. It checks Cancel, Escape, preserving shared audio and the open editor, removing the last audio copy, rolling back a failed write and preventing a stale tab from recreating a deleted chart.
 
 ## Repeatable bass test
 

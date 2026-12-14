@@ -8,7 +8,7 @@ function createBrowserBridge(emit){
   const player=createBrowserPlayback(emit);
   const uid=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16)).join('-');
   let db,id,recording,recordingId,task,pendingAudio,revision=0;
-  let droppedAudio,showStart=true,closing=false;
+  let droppedAudio,showStart=true,closing=false,persisted=false;
   const stems=new Map();
   const status=()=>db?'Saved in this browser':'This tab only · Use Save as';
   const fileName=s=>s.replace(/[\\/:*?"<>|]/g,'-').trim()||'Bassline';
@@ -25,20 +25,40 @@ function createBrowserBridge(emit){
     tx.oncomplete=resolve;
     tx.onabort=()=>reject(tx.error||Error('Couldn’t save changes in this browser.'))
   });
-  async function preference(key,value){
+  async function preferences(values,owner){
     if(!db)return;
-    const tx=db.transaction('state','readwrite'),state=tx.objectStore('state');
-    if(value===undefined)state.delete(key);
-    else state.put(value,key);
-    // Start committing now, even when the user immediately closes or reloads.
-    tx.commit?.();
+    const tx=db.transaction(owner?['charts','state']:['state'],'readwrite');
+    const state=tx.objectStore('state');
+    if(owner){
+      // Another tab may have deleted the chart while this one was open.
+      const item=tx.objectStore('charts').getKey(owner);
+      item.onsuccess=()=>{if(item.result===undefined)tx.abort()}
+    }
+    for(const [key,value] of Object.entries(values)){
+      if(value===undefined)state.delete(key);
+      else state.put(value,key)
+    }
+    // A guarded transaction waits for the lookup before committing.
+    if(!owner)tx.commit?.();
     await committed(tx)
   }
-  function remember(key){
-    if(!db)return;
-    const state=db.transaction('state','readwrite').objectStore('state');
-    state.put(key,'last');state.put(false,'songClosed');
-    state.transaction.commit?.()
+  // A second transcription can reuse the same audio. Check references inside
+  // the write transaction, after removing or relinking the chart. The cursor
+  // reads one chart at a time and never loads the recording itself.
+  function releaseRecording(tx,key,onRemoved){
+    if(typeof key!=='string'||!key)return;
+    const rows=tx.objectStore('charts').openCursor();
+    rows.onsuccess=()=>{
+      const cursor=rows.result;
+      if(cursor){
+        if(cursor.value?.recordingId!==key)cursor.continue();
+        return
+      }
+      const audio=tx.objectStore('audio'),found=audio.getKey(key);
+      found.onsuccess=()=>{
+        if(found.result===key){audio.delete(key);onRemoved?.()}
+      }
+    }
   }
   async function saveChart(chart,close=false){
     if(!id||closing&&!close)return;
@@ -49,12 +69,22 @@ function createBrowserBridge(emit){
     const saving=id,version=++revision;
     try{
       const tx=db.transaction(['charts','audio','state'],'readwrite');
-      tx.objectStore('charts').put({id,chart,recordingId,time:Date.now()/1000},id);
-      tx.objectStore('state').put(id,'last');
-      tx.objectStore('state').put(close,'songClosed');
+      const charts=tx.objectStore('charts'),state=tx.objectStore('state');
+      if(persisted){
+        // A tab with an old copy must never recreate a chart deleted elsewhere.
+        const relink=!!pendingAudio,key=recordingId;
+        const previous=relink?charts.get(id):charts.getKey(id);
+        previous.onsuccess=()=>{
+          if(previous.result===undefined){tx.abort();return}
+          if(relink&&previous.result.recordingId!==key)releaseRecording(tx,previous.result.recordingId)
+        }
+      }
+      charts.put({id,chart,recordingId,time:Date.now()/1000},id);
+      state.put(id,'last');state.put(close,'songClosed');state.delete('openStart');
       if(pendingAudio)tx.objectStore('audio').put(pendingAudio,recordingId);
-      tx.commit?.();
+      if(!persisted)tx.commit?.();
       await committed(tx);
+      if(saving===id)persisted=true;
       if(saving===id&&revision===version){pendingAudio=null;if(!close)emit('saved',status())}
     }catch{
       if(close)throw Error('Couldn’t save this chart. It is still open. Use Save as to keep a copy.');
@@ -66,14 +96,48 @@ function createBrowserBridge(emit){
     if(task)throw Error('Wait for the current operation to finish before closing the song.');
     closing=true;
     try{
-      if(chart===null)await preference('songClosed',true);
+      if(chart===null)await preferences({songClosed:true});
       else if(chart?.bars?.length)await saveChart(chart,true);
       else throw Error('Couldn’t save this chart. Use Save as to keep a copy.');
       // Only release the old recording and edit history after a durable save.
-      id=recording=recordingId=pendingAudio=droppedAudio=null;
-      stems.clear();await player.load(null);
+      await releaseSong();
       emit('songClosed')
     }finally{closing=false}
+  }
+  async function releaseSong(){
+    id=recording=recordingId=pendingAudio=droppedAudio=null;
+    persisted=false;stems.clear();await player.load(null)
+  }
+  async function deleteChart({id:key,title,time}){
+    if(!db)throw Error('Chart storage is unavailable in this browser.');
+    if(task||closing)throw Error('Wait for the current operation to finish before deleting a chart.');
+    if(typeof key!=='string'||!key||typeof title!=='string')throw Error('Choose a saved chart to delete.');
+    closing=true;
+    let removedAudio=false,stale=false;
+    try{
+      const tx=db.transaction(['charts','audio','state'],'readwrite');
+      const charts=tx.objectStore('charts'),state=tx.objectStore('state');
+      const last=state.get('last'),request=charts.get(key);
+      request.onsuccess=()=>{
+        const item=request.result,row=item&&summary(item);
+        const modified=row?.time<1e11?row.time*1000:row?.time;
+        if(!row||row.id!==key||(row.title.trim()||'Untitled')!==title||
+           (time>0&&(!Number.isFinite(modified)||Math.abs(modified-time)>.01))){
+          stale=true;tx.abort();return
+        }
+        charts.delete(key);state.delete('favourite.'+key);
+        if(last.result===key){
+          state.delete('last');state.delete('songClosed');state.put(true,'openStart')
+        }
+        releaseRecording(tx,item.recordingId,()=>{removedAudio=true})
+      };
+      await committed(tx)
+    }catch{
+      throw Error(stale?'This chart changed or was already deleted. Reopen My charts to check it.':
+        'Couldn’t delete the chart. Your library has not been changed.')
+    }finally{closing=false}
+    if(key===id)await releaseSong();
+    emit('chartDeleted',{id:key,removedAudio})
   }
   function summary({id,time,chart}){
     const bars=chart?.bars;
@@ -144,7 +208,7 @@ function createBrowserBridge(emit){
     const audioCopy=db&&file&&!options.recordingId?await snapshotFile(file):null;
     if(closing)return;
     const duration=await player.load(file,decoded);
-    id=options.id||uid();stems.clear();droppedAudio=null;
+    id=options.id||uid();persisted=!!options.id;stems.clear();droppedAudio=null;
     if(options.stem)stems.set(chart.engines?.separator||'umx',options.stem);
     recording=file;
     recordingId=file?(options.recordingId||uid()):null;
@@ -154,7 +218,10 @@ function createBrowserBridge(emit){
     if(options.startup)document.body.inert=false;
     emit('chart',{chart,id,duration,example:!!options.example,save:!!options.save,
       startup:!!options.startup,showStart,closed:!!options.closed});
-    if(!options.save&&!options.startup)remember(options.example?null:id)
+    if(!options.save&&!options.startup){
+      const last=options.example?null:id;
+      await preferences({last,songClosed:false,openStart:undefined},last)
+    }
   }
   async function restore(key,startup={}){
     const item=await read('charts',key);
@@ -190,8 +257,8 @@ function createBrowserBridge(emit){
         const open=indexedDB.open('app.bassline.editor',1);
         open.onupgradeneeded=()=>['charts','audio','state'].forEach(s=>open.result.createObjectStore(s));
         db=await result(open);
-        const [key,pref,closed]=await Promise.all(['last','showStart','songClosed'].map(k=>read('state',k)));
-        showStart=pref!==false;startup.closed=!!closed;
+        const [key,pref,closed,openStart]=await Promise.all(['last','showStart','songClosed','openStart'].map(k=>read('state',k)));
+        showStart=pref!==false;startup.closed=!!closed||!!openStart;
         if(key){await restore(key,startup);return}
       }catch{ /* Private browsing may disable storage or clear a recording. */ }
       await example(startup)
@@ -321,6 +388,7 @@ function createBrowserBridge(emit){
   btn('pdf').title='Choose Save as PDF in the print dialog';
   installBrowserPrinting();
   async function handle(m){
+    if(m.cmd==='deleteChart')return deleteChart(m);
     if(closing&&m.cmd!=='library')return;
     if(m.id!=null&&m.id!==id&&['autosave','practice','closeSong'].includes(m.cmd)){
       if(m.cmd==='closeSong')throw Error('The open song changed. Check the current chart before closing.');
@@ -335,9 +403,9 @@ function createBrowserBridge(emit){
       case 'cancel':task=null;emit('cancelled');break;
       case 'library':return library();
       case 'startupPreference':
-        showStart=!!m.enabled;return preference('showStart',showStart);
-      case 'songResumed':if(id)return preference('songClosed',false);break;
-      case 'favourite':return preference('favourite.'+m.id,m.value?true:undefined);
+        showStart=!!m.enabled;return preferences({showStart});
+      case 'songResumed':if(id)return preferences({songClosed:false,openStart:undefined},persisted?id:null);break;
+      case 'favourite':return preferences({['favourite.'+m.id]:m.value?true:undefined},m.id);
       case 'closeSong':return closeSong(m.chart);
       case 'discardDrop':droppedAudio=null;break;
       case 'transcribeDrop':{

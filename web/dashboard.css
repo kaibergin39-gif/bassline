@@ -135,6 +135,18 @@
 #dashboard .detailData .resume-info{flex:1}
 #dashboard .provenance{font-size:12px;color:var(--muted);margin-top:7px;line-height:1.55;overflow-wrap:anywhere}
 #dashboard .detail button{min-height:38px;margin-bottom:9px}
+#dashboard .detail .delete-chart{color:#a03930;font-size:13px;min-height:33px;margin-bottom:1px}
+#dashboard .delete-chart:hover{background:#fbece8}
+#dashboard .delete-chart .ico{width:16px;height:16px}
+#deleteChart .delete-heading{display:flex;align-items:center;gap:12px}
+#deleteChart h2{margin:0;letter-spacing:-.4px}
+#deleteChart .delete-heading .ico{background:#fbece8;color:#ad3829;border-radius:10px;width:38px;height:38px;padding:9px}
+#deleteChart .delete-details{border:1px solid var(--line);border-radius:8px;padding:13px 15px;margin-top:18px;background:#fafaf8;overflow-wrap:anywhere}
+#deleteChart .delete-details strong{display:block;font:normal 21px/1.2 Georgia,serif;letter-spacing:-.3px}
+#deleteChart .delete-details small{color:#62625c;font-size:13px;display:block;margin-top:5px}
+#deleteChart footer button{height:36px;padding:0 16px}
+#deleteChart [data-do=confirmDelete]{background:#b2382e;color:white;font-weight:600}
+#deleteChart [data-do=confirmDelete]:hover{background:#962e24}
 #dashboard .empty{display:grid;justify-items:center;gap:15px;margin:90px 0;color:var(--muted)}
 #dashboard .empty .ico:only-child{width:28px;height:28px}
 
