@@ -2,7 +2,7 @@
 
 Turn a recording into an editable bass and chord chart on your Mac. Isolate the bass, drag notes on the staff, loop tricky bars with the recording, and print a rehearsal chart or export a PDF.
 
-[Build the Mac app](#build-the-mac-app) · [My charts](#start-window-and-my-charts) · [New in 2.4.1](#delete-a-saved-chart) · [Print layout](#print-layout) · [Model setup](docs/models.md) · [Test results](#app-checks-for-241) · [Transcription benchmark](#bass-transcription-benchmark)
+[Build the Mac app](#build-the-mac-app) · [New in 2.4.2](#import-an-m4a-recording) · [My charts](#start-window-and-my-charts) · [Print layout](#print-layout) · [Model setup](docs/models.md) · [Test results](#app-checks) · [Transcription benchmark](#bass-transcription-benchmark)
 
 ![Practice Groove in Bassline with the chorus at bars 13–16 looped at 0.75× and the bass note editor open](docs/practice-groove.png)
 
@@ -23,6 +23,12 @@ open Bassline.app
 
 The first build downloads and verifies the Open-Unmix bass model and generates the demo audio. Keep the project folder in place. The app uses its Python environment and local models. If you move the folder, recreate the environment and rebuild.
 
+## Import an M4A recording
+
+Drop a local, unprotected `.m4a` file onto the start window or choose **New song**. You can use AAC and Apple Lossless recordings directly. Bassline leaves the original file untouched.
+
+**Version 2.4.2** fixes `wave.Error: unknown format: 65534`. Some recordings prompted macOS to write an extended WAV header during conversion. Bassline now reads that header for both full songs and selected passages. If you saw this error, rebuild the app with `./build.sh` after updating and try the same file again.
+
 ## Start window and My charts
 
 | Start window | My charts |
@@ -38,7 +44,7 @@ Turn off **Show at startup** to go straight to the open chart next time. If you 
 
 ### Delete a saved chart
 
-New in **2.4.1**. In **My charts**, select a chart and choose **Delete chart…** below the preview. Check the title, artist and edit time, especially if you have several versions of a song. **Cancel** is selected by default. You can also press Escape.
+In **My charts**, select a chart and choose **Delete chart…** below the preview. Check the title, artist and edit time, especially if you have several versions of a song. **Cancel** is selected by default. You can also press Escape.
 
 | Where you saved it | What happens when you confirm |
 | --- | --- |
@@ -89,9 +95,19 @@ Switch from **Practice** to **Print layout** at the top of the window. The white
 
 See [privacy and security](SECURITY.md) for what stays on your device, what optional services receive and how to handle keys. [Development checks](docs/testing.md) cover the editor, audio engine and credential handling.
 
-## App checks for 2.4.1
+## App checks
 
-The public build passed these checks on **14 December 2026**.
+### Version 2.4.2 · 14 December 2026
+
+| Checks | Result | What was verified |
+| --- | --- | --- |
+| [Python tests](docs/testing.md#local-checks) | **93/93 passed** | Audio analysis, timing, chords, browser service and local inference, including Basic Pitch, FiloBass, Tsumugi Bass v2 and CREPE Notes. |
+| [Audio reader](tests/test_audio_decode.py) | **6/6 passed** | These six tests are included in the Python total. They check standard and extended WAV headers, stereo order, mono excerpts, sample levels and rejection of malformed files. |
+| [Stereo M4A import](docs/testing.md#stereo-m4a-import) | **Passed** | The public Mac app imported a 79-second AAC copy of the generated *Practice Groove* demo, verified playback, seeking, speed and isolated bass duration, and exported a two-page PDF. |
+
+The Python total combines 84 tests in the project virtual environment and nine structure tests in the Mac runtime that matched the installed beat and chord libraries. Cloud tests used simulated responses.
+
+### Version 2.4.1 · 14 December 2026
 
 | Checks | Result | What was verified |
 | --- | --- | --- |
@@ -100,7 +116,7 @@ The public build passed these checks on **14 December 2026**.
 | [Mac integration suites](docs/testing.md#native-integration-checks) | **5/5 passed** | Chart deletion and recovery from a failed move, shared bass tracks, note dragging, undo, audio looping, model selection and credential handling. |
 | [Demo import and export](docs/testing.md#local-checks) | **Passed** | The Mac app imported the generated *Practice Groove* recording, played the mix and isolated bass, and exported a two-page PDF. |
 
-The Python count combines 78 tests in the project virtual environment and nine structure tests in the Mac runtime that matched the installed beat and chord libraries. Cloud tests used simulated responses. The [Mac deletion tests](tests/ChartLibraryTests.swift) use a temporary directory in place of Trash. The [browser deletion tests](tests/delete-chart.cjs) use a generated recording and a disposable browser profile.
+The [Mac deletion tests](tests/ChartLibraryTests.swift) use a temporary directory in place of Trash. The [browser deletion tests](tests/delete-chart.cjs) use a generated recording and a disposable browser profile.
 
 The app checks measure behaviour. The separate benchmark below reports transcription accuracy from version 2.2.
 

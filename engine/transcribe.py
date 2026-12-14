@@ -3,28 +3,24 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import wave
 from pathlib import Path
 import numpy as np
 from catalogue import selection
+from audio_decode import convert_pcm16
 
 def progress(value, label):
     print(json.dumps(dict(progress=value,label=label)),flush=True)
 
 
 def decode(source):
-    with tempfile.TemporaryDirectory(prefix='bassline-') as tmp:
-        target = Path(tmp)/'decoded.wav'
-        subprocess.run(['/usr/bin/afconvert', '-f', 'WAVE', '-d', 'LEI16@44100',
-                        '-c', '2', str(source), str(target)], check=True)
-        with wave.open(str(target)) as wav:
-            if wav.getnframes()<44100*2:
-                raise ValueError('Choose a recording at least two seconds long.')
-            pcm=np.frombuffer(wav.readframes(wav.getnframes()),dtype='<i2')
-            return pcm.reshape(-1,2).astype('f') / 32768
+    pcm = np.frombuffer(convert_pcm16(source, 44100, 2), dtype='<i2')
+    frames = pcm.reshape(-1, 2)
+    if len(frames) < 44100 * 2:
+        raise ValueError('Choose a recording at least two seconds long.')
+    return frames.astype('f') / 32768
 
 
 def peaks(mono):

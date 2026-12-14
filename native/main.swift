@@ -924,6 +924,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                         why=last.hasPrefix("mirelo.MireloError: ") ? String(last.dropFirst("mirelo.MireloError: ".count)) :
                             "Mirelo couldn’t return a chart. Check usage before retrying."
                     } else if review {why="Check the review settings, API access and billing."}
+                    else if last.hasPrefix("ValueError: ") {why=String(last.dropFirst("ValueError: ".count))}
                     else {why=last.isEmpty ? "Check that you can open this recording." : last}
                     self.fail("Analysis failed. "+why)
                 } else if stemOnly {

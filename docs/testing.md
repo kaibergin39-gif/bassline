@@ -16,6 +16,21 @@ To exercise the four optional note engines used in the published comparison, [in
 BASSLINE_TEST_NOTES=basicpitch,filobass,tsumugi,crepe .venv/bin/python3 -B -m unittest discover -s tests
 ```
 
+## Stereo M4A import
+
+After building the Mac app, encode the generated demo as stereo AAC and import it through the same analysis worker used by **New song**.
+
+```sh
+mkdir -p tmp
+demo_dir="$(mktemp -d "$PWD/tmp/m4a.XXXXXX")"
+afconvert -f m4af -d aac -c 2 "examples/Practice Groove.wav" "$demo_dir/Practice Groove.m4a"
+CHECK_IMPORT="$demo_dir/Practice Groove.m4a" CHECK_OPTIONS='{"bpm":120,"offset":0}' ./Bassline.app/Contents/MacOS/Bassline --verify
+```
+
+Look for the playback, editor and PDF checks in the output. The 79-second demo should produce a bass track of the same duration and a two-page PDF in `tmp/check/result.pdf`. The tempo and first beat are fixed for this check.
+
+The exact WAV header that macOS writes can vary. [The audio reader tests](../tests/test_audio_decode.py) generate both ordinary PCM and extensible PCM (format 65534) so the regression stays covered on either system. They also exercise mono excerpts, padding, unsupported subtypes and truncated files.
+
 ## Native integration checks
 
 ```sh

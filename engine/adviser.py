@@ -5,11 +5,12 @@ import math
 import os
 import re
 import sys
-import subprocess
-import tempfile
-import wave
-from pathlib import Path
 from urllib import request, error
+
+if __package__:
+    from .audio_decode import convert_pcm16
+else:
+    from audio_decode import convert_pcm16
 
 MODEL = 'gpt-6.3-astra'
 RATE = 16000
@@ -22,18 +23,10 @@ SCHEMA = {'type':'object','additionalProperties':False, 'required':['advice'],
 def excerpt(source, start, end):
     if not (0 <= start < end and end-start <= 30):
         raise ValueError('Select a passage of up to 30 seconds.')
-    with tempfile.TemporaryDirectory(prefix='bassline-review-') as tmp:
-        target = Path(tmp)/'mono.wav'
-        subprocess.run(['/usr/bin/afconvert', '-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1',
-                        str(source), str(target)], check=True)
-        with wave.open(str(target)) as wav:
-            if wav.getframerate()!=RATE or wav.getnchannels()!=1 or wav.getsampwidth()!=2:
-                raise ValueError('Could not prepare this excerpt.')
-            first, last = math.ceil(start*RATE), min(wav.getnframes(),math.floor(end*RATE))
-            if first>=last:
-                raise ValueError('The selected bars are outside the recording.')
-            wav.setpos(first)
-            return wav.readframes(last-first)
+    pcm = convert_pcm16(source, RATE, 1, math.ceil(start*RATE), math.floor(end*RATE))
+    if not pcm:
+        raise ValueError('The selected bars are outside the recording.')
+    return pcm
 
 
 def payload(pcm, context):
