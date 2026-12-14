@@ -4,7 +4,7 @@
 // a screen refresh, an export and an undo all preserve the practice session.
 function practiceJournal(){
   const stages=['Learning','Practising','Ready to play'];
-  let memo, pausedAt;
+  let memo, pausedAt, resumeTime;
   const speed=()=>+$('#speed').value;
   const speedValue=n=>[...$('#speed').options].find(o=>+o.value===n)?.value||'1';
   const index=n=>Number.isInteger(n)?clamp(n,0,doc.bars.length-1):0;
@@ -30,16 +30,20 @@ function practiceJournal(){
     const first=index(saved.first??bar),last=Math.max(first,index(saved.last??bar));
     if(playable()&&saved.enabled&&(bar<first||bar>last))bar=first;
     practice.reset(first,last,!!saved.enabled&&playable());
+    const t=saved.position;
+    resumeTime=Number.isFinite(t)&&t>=doc.bars[bar].start&&t<doc.bars[bar].end&&t<duration?t:null;
     label();
     return Number.isInteger(saved.bar)
   }
   function chart(){
-    return {...doc,practice:{...memo,bar:index(pausedAt??bar),speed:speed(),...practice.range}}
+    const at=index(playing?whichBar(stamp):pausedAt??bar),measure=doc.bars[at];
+    const position=stamp>=measure.start&&stamp<measure.end?stamp:undefined;
+    return {...doc,practice:{...memo,bar:at,position,speed:speed(),...practice.range}}
   }
   function remember(){
     if(testing||!doc)return;
     demo=false;
-    send('practice',{chart:chart()})
+    send('practice',{id:currentId,chart:chart()})
   }
   function position(n){
     pausedAt=n;
@@ -93,6 +97,7 @@ function practiceJournal(){
     }
   }
   return {restore,chart,remember,position,show,
+    get resumeTime(){return resumeTime},
     get solo(){return memo?.solo||doc?.engines?.separator||'umx'},
     set solo(model){memo.solo=model;remember()},
     get models(){return memo.models},

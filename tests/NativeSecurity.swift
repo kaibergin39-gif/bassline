@@ -28,7 +28,10 @@ func runNativeSecurityTests() throws {
     try encode(doc).write(to:file,options:.atomic)
     let parsed=try chart(file)
     precondition(parsed["audioPath"]==nil)
-    for malformed in [[],[["beats":0,"start":0,"end":2]],[["beats":4,"start":9,"end":2]]] {
+    let invalidBars:[[Obj]]=[[],[["beats":0,"start":0,"end":2]],[["beats":4,"start":9,"end":2]],
+        [["beats":true,"start":0,"end":2]],[["beats":4,"start":false,"end":2]],
+        [["beats":4,"start":0,"end":2,"notes":[NSNull()]]],[["beats":4,"start":0,"end":2,"chords":"C"]]]
+    for malformed in invalidBars {
         doc["bars"]=malformed
         try encode(doc).write(to:file,options:.atomic)
         precondition((try? chart(file))==nil)

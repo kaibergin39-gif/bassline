@@ -44,7 +44,8 @@ function installPracticeLoop(){
       wave.style.left=(100*from/duration)+'%';
       wave.style.width=(100*(to-from)/duration)+'%'
     }
-    mark(paper,a,b,on)
+    mark(paper,a,b,on);
+    if(layoutEditor.active)layoutEditor.transport()
   }
   function sync(){
     first=Math.min(first,doc.bars.length-1);

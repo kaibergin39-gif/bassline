@@ -2,11 +2,11 @@
 
 Turn a recording into an editable bass and chord chart on your Mac. Isolate the bass, drag notes on the staff, loop tricky bars with the recording, and print a rehearsal chart or export a PDF.
 
-**Start with the included demo.** Drag across the bar numbers to loop a phrase. Switch on **Solo bass**, slow it down and edit what you hear. **Compare** lets you try another transcription on just those bars and keep the changes you like.
+[Build the Mac app](#build-the-mac-app) · [New in 2.4.0](#new-in-240) · [Print layout](#print-layout) · [Model setup](docs/models.md) · [Test results](#app-checks-for-240) · [Transcription benchmark](#bass-transcription-benchmark)
 
-[Build the Mac app](#build-the-mac-app) · [Print layout](#print-layout) · [Model setup](docs/models.md) · [Transcription results and data](#bass-transcription-benchmark)
+![Practice Groove in Bassline with the chorus at bars 13–16 looped at 0.75× and the bass note editor open](docs/practice-groove.png)
 
-![Bassline showing the Practice Groove demo, transport, notation and note editor](docs/practice-groove.png)
+**Try the chorus.** Choose **Try example** on the start window. In the generated *Practice Groove* chart, drag across bar numbers **13–16**, select **0.75×** and click **Play loop**. Switch on **Solo bass** to hear the part. Open **Print layout** while it plays and the same four bars will keep looping.
 
 ## Build the Mac app
 
@@ -23,22 +23,40 @@ open Bassline.app
 
 The first build downloads and verifies the Open-Unmix bass model and generates the demo audio. Keep the project folder in place. The app uses its Python environment and local models. If you move the folder, recreate the environment and rebuild.
 
+## New in 2.4.0
+
+| Start window | My charts |
+| --- | --- |
+| [![Start window with a score preview and a saved chorus ready to resume](docs/start-window.png)](docs/start-window.png) | [![Chart library with search, favourites, practice status and a sheet music preview](docs/my-charts.png)](docs/my-charts.png) |
+
+- **Pick up where you stopped.** The start window previews your last passage. **Resume** restores the saved position, loop and speed. Click the **Bassline** logo to return to Start without closing the chart.
+- **Find a chart.** Search by title or artist, star favourites and filter by practice status. Select a result to preview the music, then open it in Practice or Print layout.
+- **Start fresh.** Drop in a recording, choose **New song** or use **Open chart** for a `.basschart` file. **Close song** saves your work before clearing the editor. If the save fails, the chart stays open.
+- **Listen while arranging.** Practice and Print layout share playback, speed, bass solo and the active loop. You can also [loop a passage directly from the printed score](#print-layout).
+
+Turn off **Show at startup** to go straight to the open chart next time. If you chose **Close song**, Bassline opens at Start with **Reopen** available for the saved chart.
+
 ## Make a chart
 
-1. Choose **Import audio** and select a recording. **Quick** works offline after setup.
-2. Check the notes against the recording. Drag a note to change its pitch or timing. Drag the handle below it to change its length.
-3. Choose **Bass + chords**, **Bass** or **Chords** and click **Export PDF**. Edits save locally. **Save as** creates a portable `.basschart` file. Use **Link recording** when opening a shared chart.
+1. Choose **New song** and select a recording. **Quick** works offline after setup. If Tsumugi Bass v2 is installed, Bassline preselects it with the Studio isolation settings.
+2. Bassline isolates the bass for note detection and uses the mix for timing and chords. Drag a note to change its pitch or timing. Drag the handle below it to change its length.
+3. Loop a tricky passage and choose **Compare** to try another transcription on those bars. Keep the edits you like.
+4. Choose **Bass + chords**, **Bass** or **Chords** and click **Export PDF**. Edits save locally. **Save as** creates a portable `.basschart` file. Use **Link recording** when opening a shared chart.
 
 Treat a transcription as a first draft. The editor fits one bass pitch at a time to the chosen grid. Check fast fills, overlapping notes and the first beat by ear.
 
 ## Print layout
 
-Click **Print layout** beside **Export PDF**. The white pages are the A4 portrait score. All lettering prints in black Times New Roman. Selection outlines, note confidence marks, loop controls and editor buttons stay off the page.
+Switch from **Practice** to **Print layout** at the top of the window. The white pages are the A4 portrait score. All lettering prints in black Times New Roman. Selection outlines, note confidence marks, loop controls and editor buttons stay off the page.
+
+**Loop a passage.** Drag across consecutive printed bars, choose **Loop selection**, then **Play loop**. The **From** and **To** fields show bar numbers in the original recording. A copied bar plays its source audio. If the selection includes a blank bar or jumps between nonconsecutive parts of the recording, choose a shorter continuous passage.
+
+![Print layout with the same four chorus bars selected and the playback and loop controls above the page](docs/print-layout.png)
 
 - **Delete notes.** Click a note and press Delete or Backspace. Shift-click another note to select a run. Bassline replaces the selected notes with rests. To clear all the notes in a bar, click a blank area in that bar and press Delete. The chord symbols, bar length and markings stay in place.
 - **Edit chords.** Click a printed chord and type the new name, or use the beat fields in the sidebar. Clear the field to remove the symbol. Original practice notes and chords stay linked until you edit that part of a printed bar. Use **Restore** beside Bass notes or Chords to reconnect it.
 - **Arrange bars.** Shift-click or drag across bars to select a passage. **Copy bar** (⌘C) and **Paste bar** (⌘V) replace music from the destination bar, preserving its layout and meter. **Insert copy after** (⇧⌘V) adds the copied passage. **Insert bar** adds an empty measure. **Delete bar** removes the selected printed measures. The recording, practice loops and playing order stay intact.
-- **Mark repeats.** With a passage selected, choose **Start** and **End** to enclose it in repeat signs. Select each alternate ending and set **Ending** to its number. **Sign at start** places a segno or coda. **Jump at end** adds directions such as To Coda, D.S. al Coda or Fine. These marks guide the player on paper. Use **Loop bars** in the practice editor to repeat audio.
+- **Mark repeats.** With a passage selected, choose **Start** and **End** to enclose it in repeat signs. Select each alternate ending and set **Ending** to its number. **Sign at start** places a segno or coda. **Jump at end** adds directions such as To Coda, D.S. al Coda or Fine. These marks guide the player on paper. Use **Loop bars** in either view to repeat audio.
 - **Label parts.** Choose **Section** for a verse or chorus. Choose **Add text** for rehearsal notes, or double-click blank paper to type there. Click any heading, cue or note to edit it in **Text**. Adjust point size, bold, italic or underline. Drag text, or nudge it with the arrow keys. Hold Shift for larger steps. **Auto position** restores placement above the music.
 - **Control spacing.** Drag the line between two bars to redistribute their space. Set **Bar width** to change the weight of the selection relative to the rest of the line. Set **Bars per line** from 1 to 8. **Break after** starts a fresh line or page. The **Page** tab controls the gap between lines in millimetres, bar numbers, chord size and the bass or chord view.
 - **Keep your work.** Changes save with the chart. Use **Save as** to keep an editable copy. Undo with ⌘Z. **Page → Reset print layout** restores the original arrangement. **Export PDF** and **Print** use the same pages. In the browser, choose A4 portrait and turn off browser headers and footers in the print dialog.
@@ -52,6 +70,21 @@ Click **Print layout** beside **Export PDF**. The white pages are the A4 portrai
 - **Browser mode** runs locally. After setup, double-click `Bassline Browser.command` on your Mac. For a simpler offline editor, run `python3.12 browser/package.py` and open `Bassline.html`. The standalone version estimates notes from the mix.
 
 See [privacy and security](SECURITY.md) for what stays on your device, what optional services receive and how to handle keys. [Development checks](docs/testing.md) cover the editor, audio engine and credential handling.
+
+## App checks for 2.4.0
+
+The public build passed these checks on **14 December 2026**.
+
+| Checks | Result | What was verified |
+| --- | --- | --- |
+| [Browser suites](docs/testing.md#browser-checks) | **15/15 passed** | A loop kept playing across views. A saved chart reopened at the paused position and speed. A simulated write failure left the editor open. |
+| [Python tests](docs/testing.md#local-checks) | **87/87 passed** | Audio analysis, timing, chords, browser service and local inference with Basic Pitch, FiloBass, Tsumugi Bass v2 and CREPE Notes. |
+| [Mac integration suites](docs/testing.md#native-integration-checks) | **4/4 passed** | Note dragging, undo, playhead and audio looping, model selection, credential handling and chart validation. |
+| [Demo import and export](docs/testing.md#local-checks) | **Passed** | The Mac app imported the generated *Practice Groove* recording, played the mix and isolated bass, and exported a two-page PDF. |
+
+The Python count combines 78 tests in the project virtual environment and nine structure tests in the Mac runtime that matched the installed beat and chord libraries. Cloud tests used simulated responses. The [dashboard test](tests/dashboard.cjs) and [print playback test](tests/print-transport.cjs) cover the new workflows.
+
+The app checks measure behaviour. The separate benchmark below reports transcription accuracy from version 2.2.
 
 ## Bass transcription benchmark
 
@@ -87,12 +120,6 @@ The revised **Cross-check** cut extra notes from 47 to 22 while missing two fewe
 After building the app, [install Basic Pitch, FiloBass and the two Expert models](docs/models.md). Double-click [Run Bass Benchmark.command](setup/Run%20Bass%20Benchmark.command) and choose the IDMT download for non-commercial evaluation. Bassline verifies the archive and runs locally. The repository includes the scores and settings. The dataset stays on your Mac.
 
 [Model totals](docs/benchmarks/2.2/summary.csv) · [Per-recording scores](docs/benchmarks/2.2/clips.csv) · [Run settings and dataset checksum](docs/benchmarks/2.2/settings.json) · [Test instructions](docs/testing.md#repeatable-bass-test)
-
-## App checks for 2.3.1
-
-On 14 December 2026, all **87 Python tests** passed with the optional note models enabled, and all **13 browser suites** passed. The Mac build opened and imported the generated demo and exported a two-page PDF. The checks cover note and chord edits, print layout, saved charts, loop playback and credential handling. Cloud tests used simulated responses.
-
-The native staff test missed a horizontal drag on its first run. Three consecutive reruns passed, including undo, resizing and looping across bars. See [how to run the checks](docs/testing.md).
 
 ## Credits
 

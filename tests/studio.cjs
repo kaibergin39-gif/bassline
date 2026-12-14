@@ -34,6 +34,8 @@ async function exercise(page,entry,limited){
   let noteModel='bassline';
   page.setDefaultTimeout(60000);
   await page.goto(entry);
+  await page.uncheck('#dashboard .launch input');
+  await page.click('#dashboard [data-action=example]');
   await ready();
   if(!limited){
     await click('import');
@@ -161,9 +163,10 @@ async function exercise(page,entry,limited){
     await page.waitForFunction(()=>doc.engines?.noteModel==='bassline'&&!busy);
     assert.equal(await page.evaluate(()=>doc.key),'E');
     await click('library');
-    await page.waitForSelector('.library [data-load]:nth-child(2)');
-    assert.match(await page.textContent('.library'),/Practising/);
-    await page.locator('.library [data-load]').filter({hasText:'Practising'}).first().click();
+    await page.waitForSelector('#dashboard .librow:nth-child(2)');
+    assert.match(await page.textContent('#dashboard .rows'),/Practising/);
+    await page.locator('#dashboard .librow').filter({hasText:'Practising'}).first().locator('.nameBtn').click();
+    await page.click('#dashboard .detail [data-action=load]');
     await page.waitForSelector('#modal:not([open])',{state:'attached'});
     await page.waitForFunction(()=>practice.enabled);
     assert.equal(await page.inputValue('#soloEngine'),'umx_refined');

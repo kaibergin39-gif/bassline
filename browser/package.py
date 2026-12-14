@@ -23,8 +23,9 @@ def build():
     pattern = r'<script defer src="([\w-]+\.js)"></script>'
     names = re.findall(pattern, html)
     html = re.sub(pattern + r'\n?', '', html)
-    html = html.replace('<link rel="stylesheet" href="style.css">',
-                        '<style>' + (web / 'style.css').read_text() + '</style>')
+    for sheet in ('style.css', 'dashboard.css'):
+        html = html.replace(f'<link rel="stylesheet" href="{sheet}">',
+                            '<style>' + (web / sheet).read_text() + '</style>')
     html = html.replace('src="mark.png"', 'src="data:image/png;base64,' + encoded((web/'mark.png').read_bytes()) + '"')
     # Inline scripts execute in order after the body. Permit only these exact
     # bytes, including the generated WAV, without network access.

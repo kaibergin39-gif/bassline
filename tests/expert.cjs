@@ -13,6 +13,8 @@ const {chromium}=require('playwright');
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(pathToFileURL(path.resolve(__dirname,'..','Bassline.html')).href);
+    await page.uncheck('#dashboard .launch input');
+    await page.click('#dashboard [data-action=example]');
     await page.waitForSelector('#paper .note');
     await page.evaluate(()=>{
       practice.off();

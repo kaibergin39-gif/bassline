@@ -5,6 +5,9 @@ let host=nativeApp;
 const send=(cmd,info={})=>host.postMessage({cmd,...info});
 window.addEventListener('error',e=>send('log',{text:e.message+' @ '+e.lineno}));
 const icons={
+  library:'M4 4h3v16H4zm6 0h3v16h-3zm6 2 3-1 3 14-3 1Z',
+  notes:'M9 17V6l11-3v12M9 10l11-3 M9 17a3.5 2.5 0 1 1-7 1 3.5 2.5 0 1 1 7-1m11-2a3.5 2.5 0 1 1-7 1 3.5 2.5 0 1 1 7-1',
+  cross:'M6 6l12 12M6 18 18 6',
   layout:'M5 2h10l4 4v16H5z M14 2v5h5 M8 11h8 M8 14h8 M8 17h5',
   folder:'M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z M2 10h20',
   save:'M4 3h12l5 5v13H3V3z M8 3v6h8V3 M7 21v-8h10v8',
@@ -57,6 +60,12 @@ const practice=installPracticeLoop();
 const journal=practiceJournal();
 const studio=createStudio();
 const layoutEditor=createLayoutEditor();
+let currentId=null,printAfterLoad=null,closing=false,closedAtLaunch=false;
+const dashboard=createDashboard({
+  open:openSaved,close:returnToEditor,choose:()=>command('open'),importSong:()=>command('import'),
+  pref:enabled=>send('startupPreference',{enabled}),
+  favourite:(id,value)=>send('favourite',{id,value})
+});
 function notify(text){
   clearTimeout(flash);$('#toast').textContent=text;$('#toast').hidden=false;
   flash=setTimeout(()=>$('#toast').hidden=true,3200)
@@ -85,12 +94,21 @@ function cleanup(d){
   return d;
 }
 function start(data){
+  let incoming;
+  try{incoming=cleanup(data.chart)}catch(e){return receive('error','Invalid chart. '+e.message)}
+  dashboard.hide();
+  document.body.classList.remove('booting');
   layoutEditor.close();
   reviewLoop=null;
   drag=false;
   editor.cancel();practice.cancel();studio.reset();stopPreview();
   busy=false;modal.close();
-  try{doc=cleanup(data.chart)}catch(e){return receive('error','Invalid chart. '+e.message)}
+  doc=incoming;currentId=data.id??null;
+  closedAtLaunch=!!(data.startup&&data.closed);
+  dashboard.current(currentId,data.showStart);
+  if(closedAtLaunch)dashboard.closed();
+  const wantPrint=printAfterLoad!==null&&printAfterLoad===currentId;
+  printAfterLoad=null;closing=false;
   demo=data.example;testing=data.test;duration=data.duration;
   fine=doc.division===16;
   undos=[];redos=[];mode=doc.printLayout?.mode||'both';playing=solo=false;lastBar=-1;
@@ -101,17 +119,20 @@ function start(data){
   const resumed=journal.restore();
   tick=current().notes[0]?.at||0;
   stamp=demo||resumed?Math.min(duration,current().start):0;
+  if(resumed&&journal.resumeTime!=null)stamp=journal.resumeTime;
   revealSubdivisions();draw();scrollBox.scrollTop=0;focusBar(bar,true);
   send('seek',{time:stamp});transport();drawWave();
   studio.soloOptions();
   if(doc.timingNotice)notify(doc.timingNotice);
   if(data.save)save();
+  if(data.startup&&(data.showStart!==false||closedAtLaunch))showDashboard('home');
+  else if(wantPrint)openLayout();
   if(testing)send('test');
 }
 function save(){
   if(testing)return;
   $('#status').textContent='Saving…';demo=false;
-  send('autosave',{chart:journal.chart()})
+  send('autosave',{id:currentId,chart:journal.chart()})
 }
 function snapshot(){return {json:JSON.stringify(doc),bar,tick,mode,printSelection:layoutEditor.active?layoutEditor.selection():null}}
 function changed(prev,full=false){
@@ -206,6 +227,7 @@ function highlight(at=tick,b=current(),active=false){
   $('#jump').value=i
 }
 function focusBar(i,top=false){
+  if(layoutEditor.active||dashboard.active)return;
   const el=barEl(i)?.ownerSVGElement;if(!el)return;
   const r=el.getBoundingClientRect(),box=scrollBox.getBoundingClientRect();
   if(top||r.bottom>box.bottom-8||r.top<box.top+2){
@@ -554,7 +576,7 @@ function transport(){
       el.insertAdjacentHTML('beforeend','<path id="head" d="M0 50v86" stroke="#dc9727" stroke-width="2.4" pointer-events="none"/>');
       playhead={el,node:el.lastElementChild,grid:el.dataset.grid.split(',').map(Number)}
     }
-    if(i!==lastBar&&!editor.active&&!practice.active)focusBar(i);
+    if(i!==lastBar&&!editor.active&&!practice.active&&!layoutEditor.active)focusBar(i);
   }
   lastBar=i;
   if(playhead){
@@ -564,6 +586,7 @@ function transport(){
     const j=Math.min(grid.length-2,Math.floor(pos));
     node.setAttribute('transform','translate('+(grid[j]+(grid[j+1]-grid[j])*(pos-j))+',0)')
   }
+  if(layoutEditor.active)layoutEditor.transport();
   drawWave(false)
 }
 // Preview the position visually. Committing only once avoids dozens of
@@ -628,12 +651,61 @@ function previewBar(b=current(),onDone=()=>{}){
   previewTimer=setTimeout(()=>{stopPreview();onDone()},1000*unit*b.beats*4+75)
 }
 
-function showLibrary(list){
-  list.sort((a,b)=>b.time-a.time);
-  pop(`<h2>My charts</h2><p>${nativeApp?'Edits are saved automatically on this Mac.':'These charts are stored in this browser. Use Save as to keep a separate file.'}</p><div class="library">
-    ${list.map(d=>`<button data-load="${esc(d.id)}"><b>${esc(d.title)}<small>${esc([d.status,d.status&&'Bar '+((+d.bar||0)+1),studio.summary(d.engines)].filter(Boolean).join(' · '))}</small></b><span>${new Date(d.time*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</span></button>`).join('')}
-    <button data-do="example"><b>Practice Groove</b><span>Built-in demo</span></button></div>
-    <footer><button data-do="close">Close</button><button data-do="open" class="outline">Open chart…</button><button data-do="import" class="primary">Import audio</button></footer>`)
+// The dashboard sits above the live editor. Browsing or resuming the same
+// song never rebuilds the document, clears undo, or discards print edits.
+function showDashboard(view){
+  document.activeElement?.blur();stopPreview();
+  if(playing)send('pause');
+  dashboard.show(view);send('library')
+}
+function returnToEditor(){
+  if(!doc){dashboard.show('home');return}
+  dashboard.hide();
+  if(closedAtLaunch){
+    closedAtLaunch=false;
+    dashboard.current(currentId);
+    send('songResumed')
+  }
+  drawWave();transport();
+  if(layoutEditor.active)$('#layoutCanvas').focus({preventScroll:true});
+  else btn('practice').focus({preventScroll:true})
+}
+function openLayout(){
+  if(!doc||layoutEditor.active)return;
+  const r=practice.range;
+  const first=playing?whichBar(stamp):r.enabled?r.first:undefined;
+  layoutEditor.open(first)
+}
+function openSaved(id,print){
+  if(busy||closing)return;
+  if(doc&&(id===null?demo:id===currentId)){
+    returnToEditor();
+    if(print)openLayout();
+    else if(layoutEditor.active)layoutEditor.close();
+    return
+  }
+  printAfterLoad=print?id:null;
+  if(id===null)send('example');
+  else send('load',{id})
+}
+function closeSong(){
+  if(!doc||closing)return;
+  stopPreview();
+  if(playing)send('pause');
+  closing=true;
+  // Freeze input until the host commits its final write. A failed save
+  // leaves the song, undo stack and selection available for recovery.
+  document.body.inert=true;
+  send('closeSong',{id:currentId,chart:demo?null:journal.chart()})
+}
+function songClosed(){
+  document.body.inert=false;
+  closing=closedAtLaunch=playing=false;
+  layoutEditor.close();studio.reset();stopPreview();
+  currentId=printAfterLoad=doc=playhead=waveform=null;
+  undos=[];redos=[];clipboard=null;duration=stamp=0;
+  paper.replaceChildren();$('#inspector').replaceChildren();
+  dashboard.closed();showDashboard('home')
 }
 const meterOptions=b=>numList(7,2).map(i=>opt(i,i+'/4',b)).join('');
 function settings(){
@@ -675,7 +747,7 @@ function help(){
   pop(`<h2>Using Bassline</h2>
   ${nativeApp?'':'<p>Browser charts are separate from the Mac app. Use <strong>Save as</strong> and <strong>My charts → Open chart</strong> to move a chart. Choose <strong>Link recording</strong> to reconnect its audio. For a PDF, choose Save as PDF in the print dialog.</p>'}
   ${host.limited?'<p>Opening the HTML file uses a quick estimate from the mix. Bass focus filters out high frequencies. For full bass separation, use the Mac app or double-click <strong>Bassline Browser.command</strong> in the project folder.</p>':''}
-  <p><strong>Import audio</strong> or drop a song on the window. Analysis runs here on your Mac. Open <strong>My charts</strong> to resume work.</p>
+  <p>Choose <strong>New song</strong> or drop a recording on the window. Click <strong>Bassline</strong> to return to Start. <strong>Close song</strong> saves your work in <strong>My charts</strong> and clears the editor.</p>
   <p>Use <strong>Compare</strong> to try a different bass reading of a bar or loop. Listen to both parts and select individual changes. <strong>Transcribe again</strong> makes a separate chart. The <strong>Practice log</strong> stores named loops, notes and progress with your chart.</p>
   <p>Click a bar to cue the recording. Press <kbd>Space</kbd> to play or pause. Use <strong>${host.limited?'Bass focus':'Solo bass'}</strong> and the speed menu to check tricky parts.</p>
   <p><strong>Loop bars</strong> by dragging across the numbered strips above the music, or type the first and last bar. Click one number for a single bar. Drag either gold grip to adjust the range. <strong>Play loop</strong> starts at the first bar. Press <kbd>L</kbd> to toggle looping. Seeking outside the loop on the waveform turns it off.</p>
@@ -683,6 +755,8 @@ function help(){
   <p>Drag the gold handle below a selected note to change its duration, or pick a note value. Longer notes use rests first, then move or shorten later notes. The bar keeps its meter. Choose the dot for a dotted note or the rest symbol to remove a note.</p>
   <p><kbd>↑</kbd> <kbd>↓</kbd> follow the snap setting. Hold Option for semitones or Shift for octaves. <kbd>←</kbd> <kbd>→</kbd> move by bar. Hold Option to move the note one grid step. Press Delete to make a rest. Labels show sounding pitch. The staff is written one octave higher.</p>
   <p>Cross-check and Expert use green for agreement, gold for review and red for uncertainty. Select a note to choose a reading or loop the bar. Other models use gold dots for review. <strong>Review</strong> steps through them. Edit a chord above the staff or add one by beat. Change the song details using the pencil by the title.</p>
+  <p>Click <strong>Bassline</strong> to return to the start window. <strong>New song</strong> opens import settings. <strong>My charts</strong> searches by title or artist. <strong>Close song</strong> keeps the saved chart. Clear <strong>Show at startup</strong> to resume directly.</p>
+  <p>Playback, speed and loops carry over to <strong>Print layout</strong>. Select consecutive linked bars and choose <strong>Loop selection</strong> to hear that passage. The From and To fields always refer to the original recording. Inserted blank measures have no audio.</p>
   <p><strong>Print layout</strong> opens an A4 score. Shift-click or drag across bars to select a passage. Click a note and press Delete to make a rest. Select a chord to edit it by beat. Paste replaces the music in bars with a matching meter. Insert copies adds the passage after your selection. Delete bar removes a printed measure. Practice bars and loops stay intact. Drag a barline for more room. Choose <strong>Section</strong> or <strong>Add text</strong>, then drag the text into place. Repeats and navigation signs are printed instructions for the player.</p>
   <p>Save as creates an editable chart linked to the original audio. Export PDF and Print use the selected view and hide review marks.</p>
   <footer><button data-do="close" class="primary">Done</button></footer>`)
@@ -691,14 +765,19 @@ function help(){
 function command(cmd){
   if(editor.active)editor.cancel();
   if(practice.active)practice.cancel();
-  if(busy&&cmd!=='cancel')return;
-  if(['save','pdf','print','open','import','library'].includes(cmd))document.activeElement?.blur();
+  if(closing||busy&&cmd!=='cancel')return;
+  if((dashboard.active||!doc)&&!['home','library','example','import','open','close','cancel','help'].includes(cmd))return;
+  if(['save','pdf','print','open','import','library','home','closeSong','practice','layout'].includes(cmd))document.activeElement?.blur();
   const n=doc&&selected();
   switch(cmd){
-    case 'import':if(host.limited){modal.close();send(cmd)}else studio.options(cmd);break;
-    case 'open':case 'example':case 'link':case 'library':
+    case 'import':studio.options(cmd);break;
+    case 'home':case 'library':modal.close();showDashboard(cmd);break;
+    case 'closeSong':closeSong();break;
+    case 'open':case 'example':case 'link':
       modal.close();send(cmd);break;
-    case 'layout':layoutEditor.open();break;
+    case 'practice':layoutEditor.close();break;
+    case 'layout':openLayout();break;
+    case 'loopSelection':layoutEditor.loopSelection();break;
     case 'save':send('save',{title:doc.title,chart:journal.chart()});break;
     case 'pdf':case 'print':send(cmd,nativeApp?printLayout():{});break;
     case 'cancel':send(cmd);break;
@@ -745,7 +824,7 @@ function command(cmd){
     case 'preview':previewBar();break;
     case 'play':
       stopPreview();
-      if(!playing&&playable())focusBar(whichBar(practice.contains(stamp)?stamp:practice.start));
+      if(!layoutEditor.active&&!playing&&playable())focusBar(whichBar(practice.contains(stamp)?stamp:practice.start));
       if(playable())send(playing?'pause':'play',playing?{}:{time:practice.contains(stamp)?stamp:practice.start});
       break;
     case 'source':send('source',{bass:!solo,separator:studio.soloModel()});break;
@@ -772,11 +851,28 @@ document.addEventListener('click',e=>{
     if(doc.printLayout?.mode&&doc.printLayout.mode!==mode){doc.printLayout.mode=mode;save()}
     draw();focusBar(bar)
   }
-  else if(b.dataset.load){modal.close();send('load',{id:b.dataset.load})}
   else if(b.dataset.pos!=null)select(bar,+b.dataset.pos,false)
 });
 document.addEventListener('keydown',e=>{
-  if(!doc||layoutEditor.active||modal.open||e.metaKey||e.ctrlKey||editor.active)return;
+  if(modal.open||closing||e.defaultPrevented||e.metaKey||e.ctrlKey||editor.active)return;
+  if(dashboard.active){
+    if(e.key==='Escape'){
+      if(e.target.matches('input[type=search]')&&e.target.value)return;
+      if(dashboard.view==='library'&&(!doc||closedAtLaunch))dashboard.show('home');
+      else if(doc&&!closedAtLaunch)returnToEditor()
+    }
+    return
+  }
+  if(!doc)return;
+  if(layoutEditor.active){
+    if(e.target.matches('input,select,textarea')||e.altKey)return;
+    if(e.target.id==='wave'&&['ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();scrub(stamp+(e.key==='ArrowRight'?5:-5));return
+    }
+    const cmd={' ':'play',l:'loop',L:'loop','?':'help'}[e.key];
+    if(cmd){e.preventDefault();if(!e.repeat)command(cmd)}
+    return
+  }
   if(e.target.matches('input,select,textarea')){
     if(e.key==='Enter'||e.key==='Escape')e.target.blur();return
   }
@@ -811,10 +907,13 @@ function receive(event,v){
     case 'engines':studio.catalogue(v);break;
     case 'candidate':studio.candidate(v);break;
     case 'advice':studio.advice(v);break;
-    case 'time':
+    case 'time':{
       if(drag||!doc)return;
-      if(playing&&!v.playing&&!modal.open&&!busy)journal.position(whichBar(v.time));
-      playing=v.playing;stamp=v.time;transport();break;
+      const paused=playing&&!v.playing;
+      playing=v.playing;stamp=v.time;
+      if(paused&&!modal.open&&!busy&&!closing)journal.position(whichBar(stamp));
+      transport();break
+    }
     case 'source':solo=v;$('#source').classList.toggle('active',solo);studio.source(v);
       if(v&&reviewLoop===bar&&practice.enabled)send('play',{time:current().start});
       reviewLoop=null;break;
@@ -823,9 +922,18 @@ function receive(event,v){
       duration=v.duration;stamp=0;playing=solo=false;
       $('#total').textContent=time(duration);$('#source').classList.remove('active');
       doc.audioPath=v.path;doc.peaks=v.peaks||[];practice.reset();save();transport();studio.soloOptions();notify('Recording linked');break;
-    case 'saved':$('#status').textContent=nativeApp?'Saved on this Mac':v;break;
+    case 'saved':
+      $('#status').textContent=nativeApp?'Saved on this Mac':v;
+      if(dashboard.active)send('library');
+      break;
     case 'toast':notify(v);break;
-    case 'library':showLibrary(v);break;
+    case 'library':if(dashboard.active)dashboard.update(v);break;
+    case 'songClosed':songClosed();break;
+    case 'droppedAudio':
+      if(busy||closing){send('discardDrop');break}
+      if(modal.open&&$('#engines')?.attachDrop)$('#engines').attachDrop(v);
+      else studio.options('import',v);
+      break;
     case 'busy':case 'reviewBusy':
       busy=true;pop(`<h2 id="stage">${event==='reviewBusy'?'Requesting advice':'Reading the recording'}</h2><p>${esc(v)}</p>
       <progress value="1" max="100"></progress><p id="workerStatus">${event==='reviewBusy'?'Reviewing the selected excerpt with OpenAI':'Processing locally on this Mac'}</p>
@@ -848,6 +956,9 @@ function receive(event,v){
       break;
     case 'cancelled':studio.cancel();busy=false;modal.close();break;
     case 'error':
+      printAfterLoad=null;
+      if(closing){document.body.inert=false;closing=false}
+      if(!doc){document.body.classList.remove('booting');if(!dashboard.active)showDashboard('home')}
       reviewLoop=null;studio.cancel();busy=false;pop(`<h2>Couldn’t complete that step</h2><p>${esc(v)}</p><footer><button data-do="close" class="primary">Close</button></footer>`);
       break;
     case 'command':
@@ -855,6 +966,14 @@ function receive(event,v){
   }
 }
 window.receive=receive;
+document.addEventListener('dragover',e=>{
+  if(e.dataTransfer?.types.includes('Files')){
+    e.preventDefault();document.body.classList.add('file-hover')
+  }
+});
+for(const event of ['drop','dragend','dragleave'])document.addEventListener(event,e=>{
+  if(event!=='dragleave'||!e.relatedTarget)document.body.classList.remove('file-hover')
+});
 window.verifyApp=()=>{
   const assert=(cond,msg)=>{if(!cond)throw Error(msg)};
   const original=JSON.stringify(doc),origin=bar;
@@ -891,18 +1010,20 @@ window.verifyApp=()=>{
       assert($$('#layoutPages [data-bar]').length===before+1,'Paste print bar');
       command('undo')
     }
+    // Print opens at the loop start when a practice range is active.
+    const selectedBar='#layoutPages [data-bar="'+layoutEditor.selection().first+'"]';
     const slot=$('#layoutOptions [data-print-tick="0"]');
     if(slot){
       const name=slot.value==='Dm7'?'G7':'Dm7';
       slot.value=name;slot.dispatchEvent(new Event('input',{bubbles:true}));
-      assert($('#layoutPages [data-bar="0"] [data-at="0"] .chord')?.textContent===name,'Printed chord');
+      assert($(selectedBar+' [data-at="0"] .chord')?.textContent===name,'Printed chord');
       command('undo')
     }
     const barCount=$$('#layoutPages [data-bar]').length;
     const clear=$('#layoutOptions [data-action=clearNotes]');
     if(clear&&!clear.disabled){
       clear.click();
-      assert(!$('#layoutPages [data-bar="0"] .note')&&$$('#layoutPages [data-bar]').length===barCount,'Clear printed notes');
+      assert(!$(selectedBar+' .note')&&$$('#layoutPages [data-bar]').length===barCount,'Clear printed notes');
       command('undo')
     }
     assert(JSON.stringify(doc)===original,'Restored arrangement');

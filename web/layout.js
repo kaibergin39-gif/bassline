@@ -8,14 +8,8 @@ function createLayoutEditor(){
   function selectField(field,label,value,items,none='None'){
     return `<label class="pl-value">${label}<select data-field="${field}">${items.map(item=>Array.isArray(item)?opt(item[0],item[1],value):opt(item,item||none,value)).join('')}</select></label>`
   }
-  root.innerHTML=`<div class="pl-head">
-    <span class="divider"></span>${act('close',icon('prev')+' Back to chart')}<span class="divider"></span><h2>Print layout</h2>
-    <span id="layoutSong"></span><span class="grow"></span><span id="layoutStatus"></span>
-    ${act('save',icon('save')+' Save as')}
-    ${act('pdf',icon('download')+' Export PDF','class="outline"')}
-    ${tool('print','print','Print (⌘P)')}
-  </div>
-  <div class="pl-tools">
+  root.innerHTML=`<div class="pl-tools">
+    <div class="pl-identity"><h1 id="layoutSong"></h1><div id="layoutDetails" class="details"></div></div><span class="grow"></span>
     ${tool('undo','undo','Undo (⌘Z)')}${tool('redo','redo','Redo (⇧⌘Z)')}
     <span class="divider"></span>
     ${act('section','<b>¶</b> Section','title="Add or edit a section heading"')}
@@ -35,13 +29,13 @@ function createLayoutEditor(){
     <div class="pl-tabs seg">${act('barsTab','Bars')}${act('textTab','Text')}${act('pageTab','Page')}</div>
     <div id="layoutOptions"></div>
   </aside>`;
-  root.querySelector('.pl-head').prepend($('header .brand').cloneNode(true));
   const canvas=$('#layoutCanvas'),pages=$('#layoutPages'),panel=$('#layoutOptions');
   let first=0,last=0,anchor=0,tab='bars',key='',page=0,view,clip,gesture,editField;
   // Keep the selected attack independent of the selected printed measure.
   // A rest stays selected after Delete so another keypress cannot clear the bar.
   let target=null;
   const active=()=>!root.hidden;
+  const editing=()=>active()&&!modal.open&&!document.body.classList.contains('on-dashboard');
   const button=n=>root.querySelector('[data-action="'+n+'"]');
   const model=()=>doc.printLayout||printScore.blank(doc);
   const entry=()=>model().entries[first];
@@ -56,7 +50,76 @@ function createLayoutEditor(){
   const textInfo=()=>printScore.textFor(doc,model(),key);
   const barKeys=()=>[first+':section',first+':cue',...(entry().notes||[]).map((_,i)=>first+':n'+i)];
   const range=()=>first===last?'Bar '+(first+1):'Bars '+(first+1)+'–'+(last+1);
+
+  // Only the source index connects a printed measure to the recording. A
+  // copied measure may occur in multiple places. A blank measure has no time.
+  const loopButton=$('#loopSelection'),loopHint=$('#loopHint span');
+  let sources=[],bySource=new Map(),loopFrom=-1,loopTo=-1,loopMessage='',linkedDuration;
+  let heads=[],headSource=-1;
+  function loopTarget(){
+    if(!playable())return {reason:'Link a recording to loop bars.'};
+    if(key)return {reason:'Select bars on the page to loop them.'};
+    const a=sources[first],b=sources[last];
+    for(let i=first;i<=last;i++){
+      if(sources[i]==null)return {reason:'Inserted blank bars have no audio.'};
+      if(sources[i]!==a+i-first)return {reason:'Select consecutive bars from the recording.'}
+    }
+    if(doc.bars[b].start>=duration||doc.bars[a].end<=0)return {reason:'Selection is outside the recording.'};
+    return {a,b}
+  }
+  function describeLoop(){
+    const {a,b,reason}=loopTarget();
+    linkedDuration=duration;
+    loopButton.disabled=!!reason;
+    if(reason)loopButton.title=loopMessage=reason;
+    else {
+      const label=a===b?'recording bar '+(a+1):'recording bars '+(a+1)+'–'+(b+1);
+      loopButton.title='Loop '+label;
+      loopMessage=a!==first?'Selection maps to '+label+'.':'Drag across bars, then choose Loop selection.'
+    }
+    loopHint.textContent=loopMessage
+  }
+  function loopSelection(){
+    if(!editing())return;
+    const {a,b,reason}=loopTarget();
+    if(reason){notify(reason);return}
+    practice.set(a,b)
+  }
+  function clearHeads(){
+    for(const {el,path} of heads){el.classList.remove('playing');path.remove()}
+    heads=[];headSource=-1
+  }
+  function transport(){
+    if(!active()||!view||!doc)return;
+    if(linkedDuration!==duration)describeLoop();
+    // practice.display() resets this hint when a loop field or speed changes.
+    if(loopHint.textContent!==loopMessage)loopHint.textContent=loopMessage;
+    const r=practice.range,a=r.enabled?r.first:-1,b=r.enabled?r.last:-1;
+    if(a!==loopFrom||b!==loopTo){
+      loopFrom=a;loopTo=b;
+      bars.forEach((el,i)=>el.classList.toggle('in-loop',a>=0&&sources[i]!==null&&sources[i]>=a&&sources[i]<=b))
+    }
+    const index=whichBar(stamp),measure=doc.bars[index];
+    const source=playable()&&stamp>=measure.start&&stamp<measure.end?index:-1;
+    if(source!==headSource){
+      clearHeads();headSource=source;
+      for(const el of bySource.get(source)||[]){
+        const bg=el.querySelector('.bar-bg'),y=+bg.getAttribute('y'),h=+bg.getAttribute('height');
+        el.classList.add('playing');
+        el.insertAdjacentHTML('beforeend','<path class="pl-playhead" pointer-events="none" stroke="#c58a16" stroke-width="2.6" d="M0 '+y+'v'+h+'"/>');
+        heads.push({el,path:el.lastElementChild,grid:el.dataset.grid.split(',').map(Number)})
+      }
+    }
+    // The engraved sixteenth-note spacing can differ across printed copies.
+    // Move only the cursor paths on a clock tick. Never scroll during editing.
+    for(const {path,grid} of heads){
+      const pos=(stamp-measure.start)/(measure.end-measure.start)*(grid.length-1);
+      const j=Math.min(grid.length-2,Math.floor(pos));
+      path.setAttribute('transform','translate('+(grid[j]+(grid[j+1]-grid[j])*(pos-j))+',0)')
+    }
+  }
   function paintSelection(){
+    describeLoop();
     for(const cls of ['pl-selected','pl-note-selected','pl-rest-selected','pl-chord-selected']){
       pages.querySelectorAll('.'+cls).forEach(n=>n.classList.remove(cls))
     }
@@ -87,7 +150,8 @@ function createLayoutEditor(){
   }
   let bars=[];
   function render(){
-    const next=printScore.render(doc,model(),mode,true);
+    const layout=model(),next=printScore.render(doc,layout,mode,true);
+    clearHeads();
     // Keep unchanged pages and the scroll container alive during edits.
     next.sheets.forEach((s,i)=>{
       if(s===view?.sheets[i])return;
@@ -95,7 +159,15 @@ function createLayoutEditor(){
       else pages.insertAdjacentHTML('beforeend',s)
     });
     while(pages.children.length>next.sheets.length)pages.lastElementChild.remove();
-    view=next;bars=[...pages.querySelectorAll('[data-bar]')];paintSelection();updatePage()
+    view=next;bars=[...pages.querySelectorAll('[data-bar]')];
+    sources=layout.entries.map(e=>e.source);bySource.clear();
+    sources.forEach((source,i)=>{
+      if(source===null)return;
+      if(!bySource.has(source))bySource.set(source,[]);
+      bySource.get(source).push(bars[i])
+    });
+    loopFrom=loopTo=null;
+    paintSelection();transport();updatePage()
   }
   function updatePage(){
     if(!active()||!view)return;
@@ -313,8 +385,7 @@ function createLayoutEditor(){
   function run(action,el){
     const l=model();
     switch(action){
-      case 'close':close();return;
-      case 'print':case 'pdf':case 'save':case 'undo':case 'redo':
+      case 'undo':case 'redo':
         document.activeElement?.blur();command(action);return;
       case 'prevBar':case 'nextBar':choose(action==='prevBar'?first-1:last+1);reveal();return;
       case 'prevPage':case 'nextPage':{
@@ -465,7 +536,6 @@ function createLayoutEditor(){
   $('#layoutZoom').onchange=()=>{zoom();reveal()};
   canvas.addEventListener('scroll',updatePage);
   new ResizeObserver(zoom).observe(canvas);
-  new MutationObserver(()=>{$('#layoutStatus').textContent=$('#status').textContent}).observe($('#status'),{childList:true,subtree:true});
 
   function startMove(e){
     if(e.button!==0||gesture)return;
@@ -575,7 +645,7 @@ function createLayoutEditor(){
   });
 
   function canCopy(){
-    return active()&&!modal.open&&!key&&!document.activeElement.matches('input,textarea,select')
+    return editing()&&!key&&!document.activeElement.matches('input,textarea,select')
   }
   for(const name of ['beforecopy','beforepaste','copy','paste']){
     document.addEventListener(name,e=>{
@@ -585,7 +655,7 @@ function createLayoutEditor(){
     })
   }
   document.addEventListener('keydown',e=>{
-    if(!active()||modal.open)return;
+    if(!editing())return;
     const k=e.key,cmd=e.metaKey||e.ctrlKey;
     if(e.target.matches('input,textarea,select')){
       if(cmd&&key&&e.target.id==='layoutText'&&['b','i','u'].includes(k.toLowerCase())){
@@ -609,7 +679,7 @@ function createLayoutEditor(){
       }
       return
     }
-    if(!k.startsWith('Arrow'))return;
+    if(!k.startsWith('Arrow')||e.target.id==='wave')return;
     e.preventDefault();
     const distance=e.shiftKey?12:2;
     const dx=k==='ArrowLeft'?-1:k==='ArrowRight'?1:0,dy=k==='ArrowUp'?-1:k==='ArrowDown'?1:0;
@@ -619,21 +689,26 @@ function createLayoutEditor(){
     }else choose((anchor===first?last:first)+dx+dy*model().perRow,e.shiftKey);
     reveal()
   });
-  function open(){
+  function open(sourceBar){
     if(active()||!doc)return;
-    if(playing)send('pause');stopPreview();
-    first=last=anchor=page=0;clip=target=null;key='';tab='bars';panel.scrollTop=0;
+    stopPreview();
+    const at=Number.isInteger(sourceBar)?model().entries.findIndex(e=>e.source===sourceBar):0;
+    first=last=anchor=Math.max(0,at);page=0;clip=target=null;key='';tab='bars';panel.scrollTop=0;
     $('#layoutSong').textContent=doc.title;
-    $('#layoutStatus').textContent=$('#status').textContent;
+    $('#layoutDetails').textContent=[doc.artist,doc.key,doc.bpm+' BPM',doc.beats+'/4',doc.bars.length+' bars'].filter(Boolean).join(' · ');
+    btn('layout').setAttribute('aria-pressed','true');btn('practice').setAttribute('aria-pressed','false');
     root.hidden=false;document.body.classList.add('in-layout');
     canvas.scrollTop=canvas.scrollLeft=0;
-    zoom();render();options();canvas.focus({preventScroll:true})
+    zoom();render();options();canvas.focus({preventScroll:true});
+    if(first)reveal()
   }
   function close(){
     if(!active())return;
     document.activeElement?.blur();endMove(null,true);root.hidden=true;document.body.classList.remove('in-layout');
+    btn('layout').setAttribute('aria-pressed','false');btn('practice').setAttribute('aria-pressed','true');
+    clearHeads();sources=[];bySource.clear();
     pages.replaceChildren();panel.replaceChildren();view=clip=editField=null;bars=[];
-    btn('layout').focus({preventScroll:true});drawWave();focusBar(bar)
+    btn('layout').focus({preventScroll:true});drawWave();practice.display();focusBar(playing?whichBar(stamp):bar)
   }
-  return {open,close,restore,selection,get active(){return active()}}
+  return {open,close,restore,selection,transport,loopSelection,get active(){return active()}}
 }

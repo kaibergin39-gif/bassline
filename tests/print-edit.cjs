@@ -39,6 +39,8 @@ const {chromium}=require('playwright');
     },i);
     const practice=()=>page.evaluate(()=>doc.bars);
     await page.goto(pathToFileURL(path.resolve(__dirname,'..','Bassline.html')).href);
+    await page.uncheck('#dashboard .launch input');
+    await page.click('#dashboard [data-action=example]');
     await page.waitForSelector('#paper .note');
     await page.evaluate(()=>{
       delete doc.printLayout;
@@ -130,7 +132,7 @@ const {chromium}=require('playwright');
     });
     const expected={escaped:true,chords:[name,'Em7'],starts:[0,8]};
     assert.deepEqual(await exported(),expected);
-    await action('close');
+    await page.click('[data-do=practice]');
     await page.waitForFunction(()=>document.querySelector('#status').textContent==='Saved in this browser');
     await page.reload();await open();
     assert.equal(await printed.count(),count+1);

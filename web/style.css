@@ -19,11 +19,11 @@ input::placeholder{color:#999a93}
 h1,h2,h3,p{margin:0}
 [hidden]{display:none!important}
 .grow{flex:1}
-header,.brand,.transport,.heading,.tools,#barHead,.row,.song,.details,.seg,footer,.pl-head,.pl-tools,.pl-selection,.pl-row,.pl-value,.pl-paper,.pl-check{display:flex;align-items:center}
-header,.pl-head{height:60px;flex-shrink:0;padding:0 22px;gap:6px}
+header,.brand,.transport,.heading,.tools,#barHead,.row,.song,.details,.seg,footer,.pl-tools,.pl-selection,.pl-row,.pl-value,.pl-paper,.pl-check{display:flex;align-items:center}
+header{height:60px;flex-shrink:0;padding:0 22px;gap:6px}
 .brand{font-size:20px;letter-spacing:-.7px;font-weight:720;gap:7px}
 .divider{height:19px;width:1px;background:var(--line);margin:0 9px}
-#status,#layoutStatus{font-size:12px;color:var(--dim);margin-right:8px}
+#status{font-size:12px;color:var(--dim);margin-right:8px}
 .transport{height:75px;flex-shrink:0;background:#252623;color:white;gap:12px;padding:0 24px}
 .transport button:not(#play),#speed{color:#fafaf7}
 .transport button:not(#play):hover{background-color:#fff1}
@@ -142,19 +142,15 @@ dialog footer button{font-size:14px}
 dialog .check{flex-direction:row;align-items:center;font-size:14px;gap:8px;color:var(--ink);margin-top:14px}
 input[type=checkbox]{width:15px;height:15px;accent-color:#393932}
 progress{width:100%;height:12px;margin:12px 0;accent-color:#d6a53c}
-.library{max-height:47vh;overflow:auto}
-.library button{justify-content:space-between;font-size:15px;gap:12px;width:100%;height:50px;border-bottom:1px solid var(--line)}
-.library b{overflow:hidden;text-overflow:ellipsis;font-weight:550}
-.library span{font-size:12px;color:var(--dim)}
 kbd{font:12px Menlo;border:1px solid var(--line);background:var(--paper);padding:2px 5px;border-radius:4px;color:var(--ink)}
 @media(max-height:800px){
-header,.pl-head{height:51px}.transport{height:63px}.heading{padding:11px 24px}.tools{min-height:45px}
+header{height:51px}.transport{height:63px}.heading{padding:11px 24px}.tools{min-height:45px}
 .group,#layoutOptions section:not(.group){padding:13px 18px}.row+.row,.field{margin-top:10px}
 #barHead,.pl-selection{padding:11px 18px}
 }
 @media(max-width:1150px){
 :root{font-size:13px}
-header,.pl-head{padding:0 14px;gap:3px}
+header{padding:0 14px;gap:3px}
 #scroll{padding:0 12px 50px}.tools{margin:0 12px;font-size:12px;gap:1px}
 .heading{padding:14px 18px;gap:6px}
 #jump{max-width:125px}
@@ -162,7 +158,7 @@ h1{font-size:28px}
 .seg button{padding:0 8px;font-size:12px}
 #paper{padding:18px}
 .transport{gap:6px;padding:0 14px}
-#status,#layoutStatus{font-size:11px}
+#status{font-size:11px}
 }
 .slot .beat{margin-bottom:5px}
 .slot button{width:100%;font-size:clamp(10px,.87vw,12px);letter-spacing:-.7px}
@@ -224,9 +220,6 @@ h1{font-size:28px}
 #practice [data-do=journal]:hover{background:#00000008}
 .tools [data-do=compare]{background:white;border:1px solid #dcdcd5;gap:4px}
 .tools [data-do=compare]:hover{background:#fffaea;border-color:#e0ce9d}
-.library button{height:60px;text-align:left}
-.library b small{display:block;color:#736f64;font-size:12px;margin-top:3px;font-weight:400;text-overflow:ellipsis;overflow:hidden}
-.library span{flex-shrink:0}
 dialog:has(#engines),dialog:has(#journal){width:min(534px,94vw)}
 dialog:has(#takes){width:min(984px,95vw);max-height:92vh}
 dialog #engines h2,dialog #takes h2{margin-bottom:0}
@@ -312,19 +305,37 @@ dialog #engines p{margin:8px 0 15px}
 
 /* Screen-only controls and selection share the practice editor’s palette.
    The A4 SVG supplies its own black ink and Times New Roman lettering. */
-.in-layout>header,.in-layout>.transport,.in-layout>#practice,.in-layout>main{display:none}
+/* Keep one player and one loop strip alive across both views. */
+.booting> :is(header,.transport,#practice,main),.on-dashboard> :is(header,.transport,#practice,main,#layoutEditor){visibility:hidden}
+#dashboard{position:fixed;inset:0;z-index:3}
+header{gap:4px;padding-inline:20px}
+header .brand{padding:0}
+header .divider{margin-inline:7px}
+header [data-do=closeSong]{color:#535550;font-size:13px;padding:0 4px;gap:4px}
+#workViews{flex-shrink:0}
+#workViews button{gap:6px}
+#workViews button[aria-pressed=true]{color:var(--ink);background:white;box-shadow:0 1px 3px #201d1518}
+#workViews .ico{width:15px;height:15px}
+#status{max-width:145px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#loopSelection{font-size:12px;gap:6px}
+#loopSelection .ico{width:15px;height:15px}
+body:not(.in-layout) #loopSelection,.in-layout>main,.in-layout #practice [data-do=journal]{display:none}
 #layoutEditor{
-  height:100%;display:grid;grid-template-columns:minmax(0,1fr) clamp(305px,25vw,348px);
-  grid-template-rows:auto 50px minmax(0,1fr);background:var(--paper)
+  flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(305px,25vw,348px);
+  grid-template-rows:80px minmax(0,1fr);background:var(--paper)
 }
-.pl-head{grid-column:1/-1;background:white;border-bottom:1px solid var(--line);white-space:nowrap}
-.pl-head h2{margin-inline:8px}
-#layoutSong{min-width:0;overflow:hidden;text-overflow:ellipsis;color:#636560;font-size:13px}
+.pl-identity{min-width:0;color:var(--ink);margin-right:8px;flex-shrink:4}
+#layoutSong{font-size:29px;letter-spacing:-.8px}
+#layoutDetails{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;margin-top:4px}
+#layoutPages [data-bar].in-loop>.bar-bg{fill:#fff6d8}
+#layoutPages [data-bar].pl-selected.in-loop>.bar-bg{fill:#fff1c1}
+#layoutPages [data-bar].pl-selected:not(.in-loop)>.bar-bg{stroke:#d69e1e;stroke-width:1.75;fill:#fff8e4}
+#layoutPages [data-bar].playing>.bar-bg,#layoutPages [data-bar].in-loop.playing>.bar-bg{fill:#ffe298}
 .pl-tools{padding:0 24px;gap:3px;color:#565852;font-size:13px;--control:30px}
 .pl-tools button b,.pl-tools button i{font-size:16px;line-height:1}
 #layoutPage{min-width:47px;font:12px 'SF Mono',Menlo,monospace;text-align:center}
 #layoutZoom{font-weight:540}
-#layoutCanvas{grid-area:3/1;min-width:0;min-height:0;overflow:auto;overflow-anchor:none;scroll-padding:14px;padding:2px 24px 24px}
+#layoutCanvas{grid-area:2/1;min-width:0;min-height:0;overflow:auto;overflow-anchor:none;scroll-padding:14px;padding:2px 24px 24px}
 #layoutCanvas:focus-visible{outline:none}
 #layoutPages{margin:0 auto;width:100%}
 #layoutPages .sheet{display:block;width:100%;height:auto;background:white;box-shadow:0 1px 5px #0001,0 0 0 1px var(--line);margin:0 auto 22px}
@@ -338,7 +349,7 @@ dialog #engines p{margin:8px 0 15px}
 #layoutPages [data-text]:active{cursor:grabbing}
 #layoutPages [data-text]:hover .text-hit{stroke:#d69b2d;stroke-width:1.5;stroke-dasharray:6 3}
 #layoutPages [data-text].pl-selected .text-hit{fill:var(--cream);fill-opacity:.8;stroke:#bb6d10;stroke-width:1.5;stroke-dasharray:6 3}
-.pl-panel{grid-area:2/2/4/3;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.pl-panel{grid-area:1/2/3/3;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .pl-selection{flex-shrink:0}
 .pl-tabs{margin:14px 20px 0}
 .pl-tabs button{flex:1}
@@ -381,20 +392,81 @@ dialog #engines p{margin:8px 0 15px}
   .pl-value+.pl-value,.pl-row+.pl-value{margin-top:7px}
 }
 @media(max-height:800px){
-  #layoutEditor{grid-template-rows:auto 45px minmax(0,1fr)}
+  #layoutEditor{grid-template-rows:65px minmax(0,1fr)}
 }
 @media(max-width:1150px){
   .pl-tools{padding-inline:12px;gap:1px;font-size:12px}
   #layoutCanvas{padding-inline:12px}
 }
 @media(max-width:1110px){
-  #layoutStatus{display:none}
-  header .divider,.pl-head .divider{margin-inline:4px}
-  header button,.pl-head button{padding-inline:7px}
+  header .divider{margin-inline:4px}
+  header button{padding-inline:7px}
 }
 @media(max-width:880px){
-  .pl-tools .divider,#layoutSong,header #status,.pl-tools button b,.pl-tools button i{display:none}
+  .pl-tools .divider,#layoutDetails,header #status,.pl-tools button b,.pl-tools button i{display:none}
   #layoutEditor{grid-template-columns:minmax(0,1fr) 286px}
   .pl-tools button{padding-inline:5px}
-  .pl-head{gap:3px;padding-inline:6px}
+}
+
+#engines.new-song #newAudio{
+  width:100%;height:100px;margin:12px 0;display:flex;flex-direction:column;gap:6px;
+  background:var(--paper);border:1.5px dashed #c9c8bc;color:#5d5e56;opacity:1
+}
+#newAudio strong{font-weight:560;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#newAudio .ico{width:24px;height:24px}
+#newAudio small{font-weight:400;font-size:12px}
+#engines.new-song #newAudio:is(:hover,:disabled),.file-hover #engines.new-song #newAudio,
+.file-hover #dashboard .drop{border-color:#bc8b1a;background:#fff5d5}
+dialog:has(#engines.new-song){max-height:94vh;padding:23px 26px}
+dialog:has(.new-song)::backdrop{backdrop-filter:blur(3px)}
+#engines.new-song #presets{margin:12px 0}
+#engines.new-song #models{gap:9px 10px}
+#engines.new-song footer{position:sticky;bottom:-24px;background:white;padding:13px 0 2px;margin-top:10px;border-top:1px solid var(--line)}
+@media(max-height:780px){
+  #engines.new-song #newAudio{height:74px;gap:3px;margin:8px 0}
+  #engines.new-song #newAudio .ico{height:19px}
+  #engines.new-song details{margin-top:10px;padding-top:9px}
+  #engines.new-song p{margin-block:5px 8px}
+  #engines.new-song #presets{margin:8px 0}
+  #engines.new-song .field{margin-top:7px}
+}
+@media(min-width:1350px){
+  #workViews{position:absolute;left:50%;transform:translateX(-50%)}
+  header #status{max-width:130px}
+}
+@media(max-width:1349px){
+  header #status{max-width:130px}
+  header{gap:2px;padding-inline:16px}
+}
+@media(max-width:1230px){
+  header #status{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+  header button{font-size:13px}
+  header .divider{margin-inline:4px}
+  #practice #loopHint{max-width:220px}
+}
+@media(max-width:1120px){
+  header [data-do=save] span{display:none}
+  header .brand{font-size:18px}
+  header #workViews button{padding-inline:7px}
+  header .divider{margin-inline:2px}
+  header [data-do=import]{padding-inline:9px}
+  .pl-tools button{padding-inline:6px}
+  .pl-tools .divider{margin-inline:3px}
+  #layoutSong{font-size:24px}
+  #layoutDetails{font-size:11px}
+}
+@media(max-width:1020px){
+  header,header .brand{gap:2px}
+  header{padding-inline:10px}
+  header button{font-size:12px;gap:5px}
+  #workViews .ico{display:none}
+  .pl-tools .divider{display:none}
+  .pl-tools{gap:0}
+  #practice #loopHint{max-width:170px}
+}
+@media(max-width:930px){
+  header .divider,header .brand img,header [data-do=closeSong] .ico{display:none}
+  header button,header .outline{padding-inline:5px}
+  header .brand{font-size:16px}
+  #practice #loopHint{display:none}
 }

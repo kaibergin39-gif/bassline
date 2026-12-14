@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bassline</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="dashboard.css">
 <script defer src="score.js"></script>
 <script defer src="rhythm.js"></script>
 <script defer src="staff.js"></script>
@@ -16,20 +17,28 @@
 <script defer src="studio.js"></script>
 <script defer src="print.js"></script>
 <script defer src="layout.js"></script>
+<script defer src="dashboard.js"></script>
 <script defer src="app.js"></script></head>
-<body>
+<body class="booting">
+<section id="dashboard" aria-label="Songs and charts" hidden></section>
 <header>
-  <div class="brand"><img src="mark.png" width="31" height="31" alt="">Bassline</div>
+  <button class="brand" data-do="home" title="Start window"><img src="mark.png" width="31" height="31" alt="">Bassline</button>
   <span class="divider"></span>
-  <button data-do="library" data-icon="folder">My charts</button>
-  <button data-do="import" class="primary" data-icon="add" title="Transcribe a song (⌘O)">Import audio</button>
+  <button data-do="library" data-icon="library">My charts</button>
+  <button data-do="import" class="primary" data-icon="add" title="Transcribe a song (⌘O)">New song</button>
   <span class="grow"></span>
-  <span id="status"></span>
-  <button data-do="save" data-icon="save" title="Save an editable chart (⌘S)">Save as</button>
-  <button data-do="layout" class="outline" data-icon="layout" title="Arrange bars, repeats and text on A4 pages">Print layout</button>
+  <div class="seg" id="workViews" aria-label="Editor view">
+    <button data-do="practice" data-icon="notes" aria-pressed="true" title="Edit the transcription and practise">Practice</button>
+    <button data-do="layout" data-icon="layout" aria-pressed="false" title="Arrange bars, repeats and text on A4 pages">Print layout</button>
+  </div>
+  <span class="grow"></span>
+  <span id="status" role="status"></span>
+  <button data-do="save" data-icon="save" title="Save an editable chart (⌘S)"><span>Save as</span></button>
   <button data-do="pdf" class="outline" data-icon="download" title="Export this view as A4 PDF (⌘E)">Export PDF</button>
   <button data-do="print" data-icon="print" title="Print this view (⌘P)"></button>
   <button data-do="help" data-icon="help" title="Help & shortcuts"></button>
+  <span class="divider"></span>
+  <button data-do="closeSong" data-icon="cross" title="Close this song and keep the chart (⇧⌘W)">Close song</button>
 </header>
 <section class="transport">
   <button data-do="rewind" data-icon="back" title="Return to the beginning of the song or loop"></button>
@@ -52,6 +61,7 @@
   <span id="loopInfo" role="status"></span>
   <button data-do="journal" class="outline" title="Save loops and track practice progress"><span id="practiceLabel">Practice log</span></button>
   <span class="grow"></span>
+  <button id="loopSelection" class="outline" data-do="loopSelection" data-icon="loop">Loop selection</button>
   <span id="loopHint"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5v14m20-14v14M5 12h14M9 8l-4 4 4 4m6-8 4 4-4 4"/></svg><span>Drag across the bar numbers to loop</span></span>
 </section>
 <main>

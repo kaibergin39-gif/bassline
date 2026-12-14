@@ -79,16 +79,74 @@ func chart(_ file:URL) throws -> Obj {
           let bpm=result["bpm"] as? Double, (10...500).contains(bpm),
           let bars = result["bars"] as? [Obj], (1...5000).contains(bars.count),
           bars.allSatisfy({ bar in
-              guard let beats=bar["beats"] as? Int, (1...8).contains(beats),
+              guard let beats=bar["beats"] as? Int, CFGetTypeID(bar["beats"] as AnyObject) != CFBooleanGetTypeID(), (1...8).contains(beats),
                     let start=bar["start"] as? Double, let end=bar["end"] as? Double,
+                    CFGetTypeID(bar["start"] as AnyObject) != CFBooleanGetTypeID(),
+                    CFGetTypeID(bar["end"] as AnyObject) != CFBooleanGetTypeID(),
                     start>=0, end>start, end<=86400 else {return false}
-              return true
+              return ["notes","chords"].allSatisfy { field in
+                  guard let events=bar[field] else {return true}
+                  return events is [Obj] || events is NSNull
+              }
           })
     else { throw CocoaError(.fileReadCorruptFile) }
     // Audio paths are local app state. A chart cannot choose a file to read.
     result.removeValue(forKey:"audioPath")
     return result
 }
+
+// The library only needs a short excerpt. Never pass paths, waveforms,
+// practice notes, raw project data or an entire performance to the list.
+func librarySummary(_ doc:Obj) -> Obj? {
+    guard let bars=doc["bars"] as? [Obj], !bars.isEmpty else {return nil}
+    let state=doc["practice"] as? Obj ?? [:]
+    func index(_ key:String,_ fallback:Int)->Int {
+        min(bars.count-1,max(0,state[key] as? Int ?? fallback))
+    }
+    let bar=index("bar",0), first=index("first",bar)
+    let last=max(first,index("last",first)), enabled=state["enabled"] as? Bool ?? false
+    let start=enabled ? first : bar
+    func text(_ value:Any?,_ max:Int)->String { String((value as? String ?? "").prefix(max)) }
+    let excerpt:[Obj]=bars.dropFirst(start).prefix(28).map { b in
+        let beats=min(8,max(1,b["beats"] as? Int ?? 4)),ticks=beats*4
+        func events(_ key:String)->[Obj] {
+            var slots=[Int:Obj]()
+            for event in (b[key] as? [Obj] ?? []).prefix(128) {
+                guard let at=event["at"] as? Int, (0..<ticks).contains(at), slots[at]==nil else {continue}
+                if key=="notes" {
+                    guard let midi=event["midi"] as? Int, (12...84).contains(midi),
+                          let length=event["len"] as? Int, length>0 else {continue}
+                    slots[at]=["at":at,"midi":midi,"len":min(length,ticks-at)]
+                } else {
+                    let name=text(event["name"],32)
+                    if !name.isEmpty {slots[at]=["at":at,"name":name]}
+                }
+            }
+            return slots.keys.sorted().compactMap{slots[$0]}
+        }
+        let notes=events("notes"),chords=events("chords")
+        return ["beats":beats,"notes":notes,"chords":chords,"section":text(b["section"],128)]
+    }
+    let section=bars[...start].reversed().lazy.compactMap{$0["section"] as? String}.first{!$0.isEmpty}
+    var engines=Obj()
+    if let values=doc["engines"] as? Obj {
+        for name in ["separator","noteModel","beatModel","chordModel"] {
+            if let value=values[name] as? String {engines[name]=text(value,48)}
+        }
+        if let options=values["crossCheck"] as? [String] {
+            engines["crossCheck"]=options.prefix(8).map{text($0,48)}
+        }
+    }
+    let title=text(doc["title"],120)
+    return ["title":title.isEmpty ? "Untitled" : title,"artist":text(doc["artist"],100),
+            "key":text(doc["key"],8),"bpm":doc["bpm"] as? Double ?? 120,
+            "beats":doc["beats"] as? Int ?? 4,"count":bars.count,
+            "auto":doc["automatic"] as? Bool ?? false,"status":text(state["status"],32),
+            "bar":bar,"first":first,"last":last,"enabled":enabled,
+            "speed":state["speed"] as? Double ?? 1,"engines":engines,
+            "previewStart":start,"preview":excerpt,"section":text(section,128)]
+}
+
 func stemFile(_ audio:URL,_ model:String="umx") -> URL {
     let a = try? fm.attributesOfItem(atPath:audio.path)
     let id = audio.path + String(describing:a?[.modificationDate]) + String(describing:a?[.size]) + (model=="umx" ? "" : "|"+model)
@@ -346,6 +404,13 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
     var task:Process?
     private let reviewKey=readReviewKey()
     var pending:URL?
+    private var droppedAudio:URL?
+    private var hasSong=false
+    private var listGeneration=0
+    private let libraryQueue=DispatchQueue(label:"local.bassline.library",qos:.userInitiated)
+    private var showStart:Bool {
+        verify || (UserDefaults.standard.object(forKey:"showStart") as? Bool ?? true)
+    }
     var ready=false
     var docID = UUID().uuidString
     private static let a4 = CGRect(x:0, y:0, width:210 * 72 / 25.4, height:297 * 72 / 25.4)
@@ -415,7 +480,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         }
         let sep=("","","")
         add("Bassline",[("About Bassline","orderFrontStandardAboutPanel:",""),("Mirelo Account…","@mireloSetup",","),("Klangio Account…","@klangioSetup",""),sep,("Hide Bassline","hide:","h"),("Quit Bassline","terminate:","q")])
-        add("File",[("Import Audio…","@import","o"),("Open Chart…","@open","O"),("My Charts","@library","l"),sep,("Save Chart As…","@save","s"),("Print Layout…","@layout",""),("Export PDF…","@pdf","e"),("Print…","@print","p"),sep,("Close","performClose:","w")])
+        add("File",[("New Song…","@import","o"),("Open Chart…","@open","O"),("My Charts","@library","l"),("Start Window","@home",""),sep,("Save Chart As…","@save","s"),("Print Layout…","@layout",""),("Export PDF…","@pdf","e"),("Print…","@print","p"),sep,("Close Song","@closeSong","W"),("Close Window","performClose:","w")])
         add("Edit",[("Undo","@undo","z"),("Redo","@redo","Z"),sep,("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")])
         add("Window",[("Minimize","performMiniaturize:","m"),("Zoom","performZoom:","")])
         NSApp.mainMenu=main
@@ -490,7 +555,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             ready=true
             discover()
             if let url=pending {
-                if url.pathExtension.lowercased() != "basschart" {openReference()}
+                if url.pathExtension.lowercased() != "basschart" {openStartupSong()}
                 openURL(url)
             }
             else if verify {
@@ -501,26 +566,60 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                 }
                 else if let path=ProcessInfo.processInfo.environment["CHECK_CHART"] {load(URL(fileURLWithPath:path))}
                 else {openReference()}
-            } else if let id=UserDefaults.standard.string(forKey:"current"),let url=internalURL(id),
-                       fm.fileExists(atPath:url.path) {load(url,existing:id)}
-            else {openReference()}
+            } else {openStartupSong()}
         case "engines": discover()
         case "mireloSetup": mireloSetup()
         case "klangioSetup": klangioSetup()
         case "import","open","link": choose(cmd,data["options"] as? Obj ?? [:])
         case "example": openReference()
         case "library": list()
+        case "startupPreference":
+            if !verify,let enabled=data["enabled"] as? Bool {UserDefaults.standard.set(enabled,forKey:"showStart")}
+        case "songResumed":
+            if !verify && hasSong {UserDefaults.standard.removeObject(forKey:"songClosed")}
+        case "favourite":
+            if !verify,let id=data["id"] as? String,let url=internalURL(id),
+               fm.fileExists(atPath:url.path),let value=data["value"] as? Bool {
+                UserDefaults.standard.set(value,forKey:"favourite."+id)
+            }
+        case "discardDrop": droppedAudio=nil
+        case "transcribeDrop":
+            guard let url=droppedAudio,task==nil else {return}
+            droppedAudio=nil
+            run(url,data["options"] as? Obj ?? [:])
         case "load":
             if let id=data["id"] as? String,let url=internalURL(id){load(url,existing:id)}
-        case "autosave","practice":
-            if var object=data["chart"] as? Obj,let file=internalURL(docID),!verify {
+        case "autosave","practice","closeSong":
+            let closing=cmd=="closeSong"
+            // A pause/position update for the previous song may still be in
+            // the WebKit queue when a newly opened song has replaced it.
+            guard hasSong,(data["id"] as? String ?? docID)==docID else {
+                if closing {fail("The open song changed. Check the current chart before closing.")}
+                return
+            }
+            guard !closing || (task==nil && printing==nil) else {
+                fail("Wait for the current operation to finish before closing the song.")
+                return
+            }
+            if !verify,var object=data["chart"] as? Obj,let file=internalURL(docID) {
                 do {
                     object.removeValue(forKey:"audioPath")
                     try encode(object).write(to:file,options:.atomic)
                     UserDefaults.standard.set(audioURL?.path,forKey:"recording."+docID)
                     UserDefaults.standard.set(docID,forKey:"current")
-                    send("saved")
-                } catch {fail("Couldn’t save your edits. "+error.localizedDescription)}
+                    if !closing {
+                        UserDefaults.standard.removeObject(forKey:"songClosed")
+                        send("saved")
+                    }
+                } catch {fail("Couldn’t save your edits. "+error.localizedDescription);return}
+            } else if !verify && !(closing && data["chart"] is NSNull) {
+                fail("Couldn’t save your edits. Keep the chart open and try Save as.")
+                return
+            }
+            if closing {
+                if !verify {UserDefaults.standard.set(true,forKey:"songClosed")}
+                prepare(nil);audioURL=nil;droppedAudio=nil;hasSong=false
+                send("songClosed")
             }
         case "save","pdf","print": export(data,cmd)
         case "analyze","stem":
@@ -548,14 +647,34 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         return store.appendingPathComponent(id+".basschart")
     }
     func list(){
-        let files=(try? fm.contentsOfDirectory(at:store,includingPropertiesForKeys:[.contentModificationDateKey])) ?? []
-        let docs=files.filter{$0.pathExtension=="basschart"}.compactMap{url->Obj? in
-            guard let doc=try? chart(url) else {return nil}
-            let time=(try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-            let state=doc["practice"] as? Obj
-            return ["id":url.deletingPathExtension().lastPathComponent,"title":doc["title"] as? String ?? "Untitled","artist":doc["artist"] as? String ?? "","time":time,"auto":doc["automatic"] as? Bool ?? false,"status":state?["status"] as? String ?? "","bar":state?["bar"] as? Int ?? 0,"engines":doc["engines"] as? Obj ?? [:]]
+        // File I/O and JSON decoding must not stall playback, scrolling or edits.
+        listGeneration += 1
+        let generation=listGeneration
+        libraryQueue.async {
+            let keys:Set<URLResourceKey>=[.contentModificationDateKey,.isRegularFileKey,.isSymbolicLinkKey]
+            let files=(try? fm.contentsOfDirectory(at:store,includingPropertiesForKeys:Array(keys))) ?? []
+            let docs:[Obj]=files.compactMap{url in
+                let id=url.deletingPathExtension().lastPathComponent
+                guard url.pathExtension=="basschart",UUID(uuidString:id) != nil,
+                      let info=try? url.resourceValues(forKeys:keys),
+                      info.isRegularFile==true,info.isSymbolicLink != true,
+                      let doc=try? chart(url),var item=librarySummary(doc) else {return nil}
+                item["time"]=info.contentModificationDate?.timeIntervalSince1970 ?? 0
+                item["id"]=id
+                return item
+            }
+            DispatchQueue.main.async {
+                guard self.listGeneration==generation else {return}
+                let rows:[Obj]=docs.map{ row in
+                    var item=row
+                    if let id=row["id"] as? String {
+                        item["favourite"] = !verify && UserDefaults.standard.bool(forKey:"favourite."+id)
+                    }
+                    return item
+                }
+                self.send("library",rows)
+            }
         }
-        send("library",docs)
     }
     func choose(_ action:String,_ options:Obj){
         let panel=NSOpenPanel()
@@ -574,11 +693,21 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
     func openURL(_ url:URL){
         guard url.isFileURL,task==nil,printing==nil else {return}
         if url.pathExtension.lowercased()=="basschart" {load(url)}
-        else if extensions.contains(url.pathExtension.lowercased()) {run(url,[:])}
+        else if extensions.contains(url.pathExtension.lowercased()) {
+            // Only the name is exposed before the user chooses the models.
+            // Consent prompts and credentials stay in the host.
+            droppedAudio=url
+            send("droppedAudio",url.lastPathComponent)
+        }
         else {fail("Choose MP3, M4A, WAV, AIFF, AAC, CAF, FLAC or a Bassline chart.")}
     }
-    func openReference(){load(reference,example:true)}
-    func load(_ file:URL,example:Bool=false,existing:String?=nil,recording:URL?=nil){
+    func openStartupSong(){
+        if let id=UserDefaults.standard.string(forKey:"current"),let url=internalURL(id),
+           fm.fileExists(atPath:url.path) {load(url,existing:id,startup:true)}
+        else {openReference(startup:true)}
+    }
+    func openReference(startup:Bool=false){load(reference,example:true,startup:startup)}
+    func load(_ file:URL,example:Bool=false,existing:String?=nil,startup:Bool=false,recording:URL?=nil){
         do {
             var object=try chart(file)
             // Only a native file selection, local library link or bundled demo
@@ -592,14 +721,19 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             rate=1
             prepare(audioURL.flatMap{try? AVAudioPlayer(contentsOf:$0)})
             docID=existing ?? UUID().uuidString
+            hasSong=true;droppedAudio=nil
             if example {object["reference"]=true}
             if !verify {
+                if !startup {UserDefaults.standard.removeObject(forKey:"songClosed")}
                 if let id=existing {UserDefaults.standard.set(id,forKey:"current")}
                 else if example {UserDefaults.standard.removeObject(forKey:"current")}
             }
-            send("chart",["chart":object,"duration":player?.duration ?? 0,"example":example,"save":existing==nil && !example,"test":verify])
+            let closed=startup && !verify && UserDefaults.standard.bool(forKey:"songClosed")
+            send("chart",["chart":object,"id":docID,"duration":player?.duration ?? 0,
+                          "example":example,"save":existing==nil && !example,"test":verify,
+                          "startup":startup && !verify,"showStart":showStart,"closed":closed])
         } catch {
-            if existing != nil || player==nil && !example && !verify {openReference()}
+            if !hasSong && !example && !verify {openReference(startup:startup)}
             fail("This chart could not be opened. "+error.localizedDescription)
         }
     }

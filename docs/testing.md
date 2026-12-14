@@ -35,10 +35,12 @@ Use Node.js with Playwright and its Chromium browser available for these tests. 
 ```sh
 set -e
 .venv/bin/python3 browser/package.py
-for suite in score print-score print-music rhythm draft playback browser studio expert staff-drag loop print-layout print-edit; do
+for suite in score print-score print-music rhythm draft playback browser studio expert staff-drag loop print-layout print-edit print-transport dashboard; do
     node "tests/$suite.cjs"
 done
 ```
+
+The dashboard suite runs the standalone file in a temporary browser profile. It checks a loop across Practice and Print, restores a paused chart after a reload and simulates a failed save during Close song. The print transport suite checks copied bars, gaps in the source audio and clean PDF output.
 
 ## Repeatable bass test
 

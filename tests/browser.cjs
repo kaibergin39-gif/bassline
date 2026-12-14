@@ -116,6 +116,8 @@ async function run(page,entry) {
     assert.equal(await page.textContent('#barName'),'Bar 1');
   };
   await page.goto(entry);
+  await page.uncheck('#dashboard .launch input');
+  await page.click('#dashboard [data-action=example]');
   await ready();
   if(entry.endsWith('/Bassline.html'))assert.ok(await page.isEnabled('#playLoop'),'Bundled audio missing');
   await practice(page);

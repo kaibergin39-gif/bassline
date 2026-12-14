@@ -18,8 +18,8 @@ cp native/Bassline.icns "$app/Resources/"
 mkdir -p "$app/Resources"/{engine,web,examples}
 cp engine/{adviser,bass,catalogue,harmony,isolate,mirelo,klangio,crepe_worker,tsumugi_worker,notes,notes_filo,sections,separators,structure,transcribe}.py \
     engine/Open-Unmix-LICENSE.txt engine/bass-8d85a5bd.pth "$app/Resources/engine/"
-cp web/{app,browser,draft,example,loop,playback,practice,print,layout,rhythm,score,staff,studio}.js \
-    web/{index.html,mark.png,music-glyphs-OFL.txt,style.css} "$app/Resources/web/"
+cp web/{app,browser,dashboard,draft,example,loop,playback,practice,print,layout,rhythm,score,staff,studio}.js \
+    web/{index.html,mark.png,music-glyphs-OFL.txt,style.css,dashboard.css} "$app/Resources/web/"
 cp "examples/Practice Groove.basschart" "examples/Practice Groove.wav" "$app/Resources/examples/"
 printf '%s\n' "$PWD" > "$app/Resources/engine/model-root.txt"
 codesign --force --sign - "$stage/Bassline.app"

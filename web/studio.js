@@ -67,14 +67,14 @@ function createStudio(){
     };
     return {Quick:base,Studio:studio,Maximum:maximum,Expert:{noteModel:'expert'}}
   }
-  function options(action){
+  function options(action,dropped){
     if(!host.limited)send('engines');
     stopPreview();
     if(playing)send('pause');
     const compare=action==='compare', importing=action==='import';
-    const [first,last]=range(),intro=compare?'Compare bass notes':importing?'Import audio':'Transcribe again';
+    const [first,last]=range(),intro=compare?'Compare bass notes':importing?'New song':'Transcribe again';
     const description=compare?'Keep your timing, chords and cues. Review the differences before changing the score.':
-      importing?'Choose how to turn a recording into a chart.':'Create a separate chart and keep this version in My charts.';
+      importing?'Choose a recording to create a new bass and chord chart.':'Create a separate chart and keep this version in My charts.';
     const saved=importing?{}:{...doc.engines,...journal.models};
     if(!importing&&doc.direct)saved.separator='direct';
     else if(!importing&&solo&&!host.limited)saved.separator=soloModel();
@@ -82,8 +82,10 @@ function createStudio(){
     const number=(name,title,max,value,min=1)=>`<label>${title}<input type="number" name="${name}" min="${min}" max="${max}" value="${value}" required></label>`;
     const division=importing?8:doc.division||8;
     const grid=`<label>Note grid<select name="division">${opt(8,'Eighth notes',division)}${opt(16,'Sixteenths',division)}</select></label>`;
-    const limit=doc.bars.length;
-    pop(`<form id="engines"><h2>${intro}</h2><p>${description}</p>
+    const limit=doc?.bars.length??0;
+    pop(`<form id="engines" class="${importing?'new-song':''}"><h2>${intro}</h2><p>${description}</p>
+      ${importing?`<button type="button" class="song-drop" id="newAudio">${icon('wave')}<strong>Drop audio here or choose a file</strong>
+        <small>MP3, WAV, M4A, AIFF, FLAC and more</small></button>`:''}
       ${compare?`<div class="row">${number('first','From bar',limit,first+1)}${number('last','To bar',limit,last+1)}${grid}</div>`:''}
       ${host.limited?`<p class="offline-info">Quick draft runs in this file. For more models, open the Mac app or <strong>Bassline Browser.command</strong>.</p>
         <label class="check"><input type="checkbox" name="direct" ${!importing&&doc.direct?'checked':''}>This is an isolated bass part</label>`:
@@ -104,11 +106,24 @@ function createStudio(){
         <button type="button" data-do="close">Cancel</button><button class="primary">${compare?'Compare notes':importing?'Choose audio…':'Create chart'}</button>
       </footer></form>`);
     const form=$('#engines'),fields=form.elements;
+    if(importing){
+      const zone=$('#newAudio');
+      form.attachDrop=name=>{
+        form.dataset.drop='ready';
+        zone.querySelector('strong').textContent=String(name);
+        zone.querySelector('small').textContent='Drop another recording here to replace it';
+        zone.disabled=true;
+        form.querySelector('.primary').textContent='Create chart'
+      };
+      if(dropped)form.attachDrop(dropped);
+      zone.onclick=()=>form.requestSubmit();
+    }
     if(!host.limited){
-      let chosen={...base,...saved};
+      let chosen={...base,...saved},manual=false;
       if(compare&&!saved.noteModel)chosen.noteModel=presets().Studio.noteModel;
       function render(){
         const profiles=presets();
+        if(importing&&!manual&&has('noteModel','tsumugi'))chosen={...profiles.Studio,noteModel:'tsumugi'};
         const matches=p=>p.noteModel==='expert'?chosen.noteModel==='expert':groups.every(k=>p[k]===chosen[k]);
         const profile=Object.keys(profiles).find(p=>matches(profiles[p]));
         $('#presets').innerHTML=Object.entries(profiles).map(([name,p])=>
@@ -121,6 +136,7 @@ function createStudio(){
         }).join('');
         const missing=groups.some(k=>!has(k,chosen[k]));
         form.querySelector('.primary').disabled=missing;
+        if(importing)$('#newAudio').disabled=missing||!!form.dataset.drop;
         const direct=chosen.separator==='direct';
         const input=direct?'Use a bass-only file. Separation is skipped.':
           'Bass notes use the isolated '+label('separator',chosen.separator)+' track.';
@@ -161,6 +177,7 @@ function createStudio(){
       $('#presets').onclick=e=>{
         const profile=e.target.closest('button')?.dataset.profile;
         if(!profile)return;
+        manual=true;
         chosen=profile==='Expert'?{...chosen,noteModel:'expert'}:{...presets()[profile]};
         if(compare)fields.last.setCustomValidity('');
         if(!importing&&doc.direct)chosen.separator='direct';
@@ -168,7 +185,7 @@ function createStudio(){
         render()
       };
       $('#models').onchange=e=>{
-        chosen[e.target.name]=e.target.value;
+        manual=true;chosen[e.target.name]=e.target.value;
         if(compare)fields.last.setCustomValidity('');
         if(e.target.name==='beatModel'&&e.target.value!=='classic'){fields.bpm.value='';fields.offset.value=''}
         render()
@@ -205,8 +222,10 @@ function createStudio(){
         pending={a,b,opts,models,original:doc};
       }else Object.assign(opts,{...(v.key?{key:v.key}:{}),beats:+v.beats,detectBreaks:!!v.detectBreaks,
         bpm:+v.bpm||null,offset:v.offset===''?null:+v.offset});
+      const droppedFile=!!form.dataset.drop;
+      delete form.dataset.drop;
       modal.close();
-      send(importing?'import':'analyze',{options:opts})
+      send(droppedFile?'transcribeDrop':importing?'import':'analyze',{options:opts})
     }
   }
 
@@ -361,7 +380,12 @@ function createStudio(){
       send('seek',{time:old.time})
     }
   }
-  modal.addEventListener('close',()=>{if(!modal.open)reset()});
+  modal.addEventListener('close',()=>{
+    if(modal.open)return;
+    const form=$('#engines');
+    if(form?.dataset.drop){delete form.dataset.drop;send('discardDrop')}
+    reset()
+  });
   return {options,candidate,advice,summary,reset,source,soloOptions,soloModel,
     catalogue(v){pack=v;soloOptions();if(doc)details();$('#engines')?.refreshModels?.()},
     cancel(){pending=null;reset()}
