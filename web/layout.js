@@ -28,6 +28,11 @@ function createLayoutEditor(){
       ${tool('prevBar','prev','Previous bar')}${tool('nextBar','next','Next bar')}</div>
     <div class="pl-tabs seg">${act('barsTab','Bars')}${act('textTab','Text')}${act('pageTab','Page')}</div>
     <div id="layoutOptions"></div>
+    <div class="pl-export">
+      <button id="exportSelection" data-action="exportSelection" class="outline" title="Save only the selected printed bars, with chords and text">
+        ${icon('download')}<span>Save selection as PNG</span>
+      </button>
+    </div>
   </aside>`;
   const canvas=$('#layoutCanvas'),pages=$('#layoutPages'),panel=$('#layoutOptions');
   let first=0,last=0,anchor=0,tab='bars',key='',page=0,view,clip,gesture,editField;
@@ -50,6 +55,26 @@ function createLayoutEditor(){
   const textInfo=()=>printScore.textFor(doc,model(),key);
   const barKeys=()=>[first+':section',first+':cue',...(entry().notes||[]).map((_,i)=>first+':n'+i)];
   const range=()=>first===last?'Bar '+(first+1):'Bars '+(first+1)+'–'+(last+1);
+  const exportButton=$('#exportSelection');
+  function exportLabel(){
+    exportButton.querySelector('span').textContent=exportButton.disabled?'Preparing PNG…':'Save '+range().toLowerCase()+' as PNG'
+  }
+  function pngSaved({name,error}){
+    exportButton.disabled=false;exportLabel();
+    if(error)notify(error);
+    else if(name)notify((nativeApp?'Saved ':'Downloaded ')+name)
+  }
+  async function exportSelection(){
+    if(!editing()||exportButton.disabled||!view)return;
+    exportButton.disabled=true;exportLabel();
+    try{
+      const layout=model();
+      const name=printScore.textFor(doc,layout,'title').text.trim()||doc.title;
+      const title=name.replace(/\s+/g,' ').slice(0,80)+' — '+range();
+      const png=await selectionPNG(doc,layout,mode,view,first,last);
+      send('savePNG',{title,png})
+    }catch(error){pngSaved({error:error.message})}
+  }
 
   // Only the source index connects a printed measure to the recording. A
   // copied measure may occur in multiple places. A blank measure has no time.
@@ -142,6 +167,7 @@ function createLayoutEditor(){
       }
     }
     $('#layoutRange').textContent=range();
+    exportLabel();
     $('#layoutCount').textContent='of '+view.bars.length;
     button('prevBar').disabled=first===0;
     button('nextBar').disabled=last===view.bars.length-1;
@@ -385,6 +411,7 @@ function createLayoutEditor(){
   function run(action,el){
     const l=model();
     switch(action){
+      case 'exportSelection':exportSelection();return;
       case 'undo':case 'redo':
         document.activeElement?.blur();command(action);return;
       case 'prevBar':case 'nextBar':choose(action==='prevBar'?first-1:last+1);reveal();return;
@@ -699,7 +726,7 @@ function createLayoutEditor(){
     btn('layout').setAttribute('aria-pressed','true');btn('practice').setAttribute('aria-pressed','false');
     root.hidden=false;document.body.classList.add('in-layout');
     canvas.scrollTop=canvas.scrollLeft=0;
-    zoom();render();options();canvas.focus({preventScroll:true});
+    zoom();render();options();practice.display();canvas.focus({preventScroll:true});
     if(first)reveal()
   }
   function close(){
@@ -710,5 +737,5 @@ function createLayoutEditor(){
     pages.replaceChildren();panel.replaceChildren();view=clip=editField=null;bars=[];
     btn('layout').focus({preventScroll:true});drawWave();practice.display();focusBar(playing?whichBar(stamp):bar)
   }
-  return {open,close,restore,selection,transport,loopSelection,get active(){return active()}}
+  return {open,close,restore,selection,transport,loopSelection,pngSaved,get active(){return active()}}
 }

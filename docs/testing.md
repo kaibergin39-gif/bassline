@@ -36,12 +36,18 @@ The exact WAV header that macOS writes can vary. [The audio reader tests](../tes
 ```sh
 set -e
 mkdir -p tmp/swift-cache
-for test in LIBRARY_TESTS:ChartLibraryTests SECURITY_TESTS:NativeSecurity STUDIO_TESTS:Studio STAFF_TESTS:StaffGestures LOOP_TESTS:Playback; do
+swiftc native/NotationPlayer.swift tests/NotationPlayerTests.swift -o tmp/check-notation
+./tmp/check-notation
+for test in LIBRARY_TESTS:ChartLibraryTests SECURITY_TESTS:NativeSecurity STUDIO_TESTS:Studio STAFF_TESTS:StaffGestures LOOP_TESTS:Playback NOTATION_TESTS:NotationBridge SELECTION_TESTS:SelectionPNG; do
     name="${test#*:}"
-    swiftc -D "${test%:*}" -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/ChartLibrary.swift native/LoopAudio.swift native/MireloAccount.swift native/MireloJob.swift native/KlangioAccount.swift native/KlangioJob.swift "tests/$name.swift" -o "tmp/check-$name"
+    swiftc -D "${test%:*}" -module-cache-path "$PWD/tmp/swift-cache" native/main.swift native/ChartLibrary.swift native/LoopAudio.swift native/NotationPlayer.swift native/MireloAccount.swift native/MireloJob.swift native/KlangioAccount.swift native/KlangioJob.swift "tests/$name.swift" -o "tmp/check-$name"
     "./tmp/check-$name" --verify
 done
 ```
+
+The [offline notation test](../tests/NotationPlayerTests.swift) renders the Mac’s General MIDI bass and percussion to memory. It compares the energy at 55 Hz for A1 with nearby pitches, checks attacks and silence around rests and loop boundaries, and compares accented downbeats with ordinary beats. It also checks playback and cursor timing at 44.1 and 48 kHz. The muted [WebKit test](../tests/NotationBridge.swift) follows the live MIDI clock, changes the click, switches to Print layout and checks that the recording cursor stays in place.
+
+The [PNG test](../tests/SelectionPNG.swift) selects bars 13–16 of the generated demo and adds a cue, repeat signs and an ending. It clicks the export button in WebKit. Verification mode writes to `tmp/check/selection.png` in place of showing the Save panel. The test decodes the file, checks its dimensions and 300 DPI resolution, and confirms that the chart and selection stayed intact. The [example in the README](selected-bars.png) comes from this test.
 
 The library suite uses temporary charts, its own preferences and a temporary directory in place of Trash. It checks stale selections, failed moves, shared stems, moved recordings and symlink protection.
 
@@ -52,10 +58,14 @@ Use Node.js with Playwright and its Chromium browser available for these tests. 
 ```sh
 set -e
 .venv/bin/python3 browser/package.py
-for suite in score print-score print-music rhythm draft playback browser studio expert staff-drag loop print-layout print-edit print-transport dashboard delete-chart; do
+for suite in notation notation-audio score print-score print-music rhythm draft playback browser studio expert staff-drag loop print-layout print-edit print-transport selection-png dashboard delete-chart; do
     node "tests/$suite.cjs"
 done
 ```
+
+The notation suites check the generated bass and click samples, the MIDI events for the written part, tempo changes, score-only loops, editing and undo, keyboard shortcuts and the switch to Print layout.
+
+The [selection export suite](../tests/selection-png.cjs) downloads real PNGs in Chromium and reads their pixels. It checks for opaque white margins on every side, grayscale ink, manually moved text, edited chords, bar widths and a selection crossing a page break. Changing the preview zoom or adding labels outside the selection must leave the image identical. Saving must preserve the selection and undo history.
 
 The dashboard suite runs the standalone file in a temporary browser profile. It checks a loop across Practice and Print, restores a paused chart after a reload and simulates a failed save during Close song. The print transport suite checks copied bars, gaps in the source audio and clean PDF output.
 

@@ -28,8 +28,8 @@ function practiceJournal(){
     $('#speed').value=speedValue(saved.speed);
     send('rate',{value:speed()});
     const first=index(saved.first??bar),last=Math.max(first,index(saved.last??bar));
-    if(playable()&&saved.enabled&&(bar<first||bar>last))bar=first;
-    practice.reset(first,last,!!saved.enabled&&playable());
+    if(saved.enabled&&(bar<first||bar>last))bar=first;
+    practice.reset(first,last,!!saved.enabled);
     const t=saved.position;
     resumeTime=Number.isFinite(t)&&t>=doc.bars[bar].start&&t<doc.bars[bar].end&&t<duration?t:null;
     label();
@@ -59,7 +59,7 @@ function practiceJournal(){
       <label class="field">Notes<textarea name="notes" rows="3" maxlength="3000" placeholder="What needs another pass?">${esc(memo.notes)}</textarea></label>
       <div class="log-section"><h3>Saved loops</h3><div id="bookmarks"></div></div>
       <div class="row"><label>${span(first,last)} · ${speed()}×<input name="name" maxlength="65" placeholder="Name this loop"></label>
-      <button type="button" class="outline small" id="bookmark" ${playable()?'':'disabled'}>Save loop</button></div>
+      <button type="button" class="outline small" id="bookmark">Save loop</button></div>
       <footer><button type="button" data-do="close">Close</button><button class="primary">Save changes</button></footer></form>`);
     const form=$('#journal'),field=form.elements.name;
     function put(){
@@ -69,7 +69,7 @@ function practiceJournal(){
       label();remember()
     }
     function list(){
-      $('#bookmarks').innerHTML=loops.map((l,i)=>`<div><button type="button" data-loop="${i}" ${playable()?'':'disabled'}>
+      $('#bookmarks').innerHTML=loops.map((l,i)=>`<div><button type="button" data-loop="${i}">
         ${icon('loop')}<b>${esc(l.name)}</b><span>${span(l.first,l.last)} · ${l.speed}×</span></button>
         <button type="button" data-remove="${i}" title="Remove saved loop" aria-label="Remove ${esc(l.name)}">×</button></div>`).join('')||
         '<p>Set a loop on the score, then save it here with its practice speed.</p>'
@@ -92,7 +92,7 @@ function practiceJournal(){
     };
     form.onsubmit=e=>{
       e.preventDefault();e.stopPropagation();
-      if(playable()&&field.value.trim()&&!add())return;
+      if(field.value.trim()&&!add())return;
       put();modal.close();notify('Practice log saved')
     }
   }

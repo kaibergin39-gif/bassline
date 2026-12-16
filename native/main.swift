@@ -3,11 +3,12 @@ import WebKit
 import AVFoundation
 import CryptoKit
 import PDFKit
+import ImageIO
 import UniformTypeIdentifiers
 
 typealias Obj = [String:Any]
 let fm = FileManager.default
-#if LIBRARY_TESTS || STAFF_TESTS || STUDIO_TESTS || SECURITY_TESTS
+#if SELECTION_TESTS || NOTATION_TESTS || LIBRARY_TESTS || STAFF_TESTS || STUDIO_TESTS || SECURITY_TESTS
 let resources = URL(fileURLWithPath: fm.currentDirectoryPath)
 let verify = true
 #else
@@ -391,6 +392,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
     var window:NSWindow!
     var web: ScoreView!
     var audioURL:URL?
+    private let notationPlayer = NotationPlayer(muted:verify)
     var player:PracticePlayer?
     var rate:Float=1
     var timer:Timer?
@@ -401,6 +403,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
     private var hasSong=false
     private var persisted=false
     private var deletingChart=false
+    private var preparingPNG=false
     private let library=ChartLibrary(folder:store,stems:cache,defaults:.standard){ id,chart in
         guard let path=UserDefaults.standard.string(forKey:"recording."+id),
               path.hasPrefix("/"), !path.hasPrefix("//"),
@@ -460,6 +463,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {true}
     func applicationWillTerminate(_ notification:Notification) {
+        notationPlayer.stop()
         player?.stop()
         cancelTask()
     }
@@ -638,13 +642,31 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
                 send("songClosed")
             }
         case "save","pdf","print": export(data,cmd)
+        case "savePNG": exportSelection(data)
         case "analyze","stem":
             guard let url=audioURL else {fail("Relink the recording first.");return}
             run(url,cmd=="stem" ? ["stemOnly":true] : data["options"] as? Obj ?? [:])
         case "cancel":
             cancelTask()
             send("cancelled")
+        case "notationPlay":
+            guard let id=data["id"] as? Int, let part=data["part"] as? Obj else {return}
+            guard hasSong,task==nil,printing==nil else {
+                send("notation",["id":id,"failed":true]);return
+            }
+            if player?.isPlaying==true {player?.pause();tellTime()}
+            do {
+                try notationPlayer.play(part,update:{ [weak self] tick in
+                    self?.send("notation",["id":id,"tick":tick])
+                },finished:{ [weak self] in
+                    self?.send("notation",["id":id])
+                })
+            } catch { send("notation",["id":id,"failed":true]) }
+        case "notationStop": notationPlayer.stop()
+        case "notationClick":
+            if let enabled=data["enabled"] as? Bool {notationPlayer.setClick(enabled)}
         case "play":
+            notationPlayer.stop()
             if let t=data["time"] as? Double {seek(t)}
             if player?.play() != true {fail("Couldn’t play the recording. Try linking the file again.")}
             tellTime()
@@ -786,6 +808,7 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         }
     }
     func prepare(_ p:AVAudioPlayer?){
+        notationPlayer.stop()
         player?.stop()
         player=p.map(PracticePlayer.init)
         player?.rate=rate
@@ -969,6 +992,75 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
             }
         }
     }
+    // Accept only a single bounded canvas PNG. Re-encode the pixels so the
+    // file has print resolution and contains no browser or chart metadata.
+    private static func selectionPNG(_ encoded:String) -> Data? {
+        let limit=24*1024*1024
+        guard encoded.utf8.count<=limit/3*4,let bytes=Data(base64Encoded:encoded),bytes.count<=limit,
+              bytes.starts(with:[137,80,78,71,13,10,26,10]),
+              let source=CGImageSourceCreateWithData(bytes as CFData,nil),
+              CGImageSourceGetType(source) as String? == UTType.png.identifier,
+              CGImageSourceGetCount(source)==1,
+              let info=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+              let w=info[kCGImagePropertyPixelWidth] as? Int,let h=info[kCGImagePropertyPixelHeight] as? Int,
+              (1...16000).contains(w),(1...16000).contains(h),w*h<=16_000_000,
+              let image=CGImageSourceCreateImageAtIndex(source,0,nil),
+              image.width==w,image.height==h,CGImageSourceGetStatusAtIndex(source,0) == .statusComplete
+        else {return nil}
+        let result=NSMutableData()
+        guard let output=CGImageDestinationCreateWithData(result,UTType.png.identifier as CFString,1,nil) else {return nil}
+        CGImageDestinationAddImage(output,image,[kCGImagePropertyDPIWidth:300,kCGImagePropertyDPIHeight:300] as CFDictionary)
+        guard CGImageDestinationFinalize(output),result.length<=limit else {return nil}
+        return result as Data
+    }
+    private static func selectionName(_ title:String) -> String {
+        let unsafe=CharacterSet.controlCharacters.union(.illegalCharacters).union(CharacterSet(charactersIn:"/\\:"))
+        let cleaned=String(title.prefix(200)).components(separatedBy:unsafe).joined(separator:"-")
+            .trimmingCharacters(in:.whitespacesAndNewlines.union(CharacterSet(charactersIn:".")))
+        var name=""
+        for letter in cleaned {
+            if name.utf8.count+letter.utf8.count>200 {break}
+            name.append(letter)
+        }
+        return (name.isEmpty ? "Selected bars" : name)+".png"
+    }
+    private func exportSelection(_ data:Obj){
+        guard hasSong,task==nil,printing==nil,window.attachedSheet==nil,!preparingPNG,
+              let encoded=data["png"] as? String else {
+            send("pngSaved",["error":"The selection is unavailable. Try again when the chart is open."]);return
+        }
+        let name=Self.selectionName(data["title"] as? String ?? "")
+        let chartID=docID
+        preparingPNG=true
+        DispatchQueue.global(qos:.userInitiated).async {
+            let png=Self.selectionPNG(encoded)
+            DispatchQueue.main.async {
+                self.preparingPNG=false
+                guard let png=png else {
+                    self.send("pngSaved",["error":"Couldn’t create the PNG. Try selecting fewer bars."]);return
+                }
+                guard self.hasSong,self.docID==chartID,self.window.attachedSheet==nil else {
+                    self.send("pngSaved");return
+                }
+                func write(_ url:URL) {
+                    do {
+                        try png.write(to:url,options:.atomic)
+                        self.send("pngSaved",["name":url.lastPathComponent])
+                    } catch {self.send("pngSaved",["error":"Couldn’t save the PNG. Check the destination and try again."])}
+                }
+                if verify {write(testRoot.appendingPathComponent("selection.png"));return}
+                let panel=NSSavePanel()
+                panel.allowedContentTypes=[.png]
+                panel.allowsOtherFileTypes=false
+                panel.canCreateDirectories=true
+                panel.nameFieldStringValue=name
+                panel.beginSheetModal(for:self.window){ result in
+                    guard result == .OK,let url=panel.url else {self.send("pngSaved");return}
+                    write(url)
+                }
+            }
+        }
+    }
     func export(_ data:Obj,_ action:String){
         guard printing==nil else {return}
         let title=(data["title"] as? String ?? "Chart").replacingOccurrences(of:"/",with:"-")
@@ -1057,7 +1149,11 @@ final class Bassline: NSObject, NSApplicationDelegate, WKScriptMessageHandler, W
         return opts
     }
     func check(){
-#if STAFF_TESTS
+#if SELECTION_TESTS
+        checkSelectionPNG()
+#elseif NOTATION_TESTS
+        checkNotation()
+#elseif STAFF_TESTS
         DispatchQueue.main.asyncAfter(deadline:.now()+0.5){ self.simulateStaffDrag(0) }
 #elseif STUDIO_TESTS
         DispatchQueue.main.asyncAfter(deadline:.now()+0.5){ self.checkStudio() }

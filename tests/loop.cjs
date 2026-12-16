@@ -177,8 +177,15 @@ async function run(page) {
   assert.equal(await seeks(),beforeDrag+1,'One seek per completed gesture');
   assert.ok(Math.abs((await last('seek')).time/chart.bars.at(-1).end-.6)<.005);
   await page.evaluate(data=>receive('chart',{chart:data,duration:0}),chart);
-  assert.equal(await page.isDisabled('#loop'),true);
-  assert.equal(await page.isDisabled('#playLoop'),true);
+  assert.equal(await page.isEnabled('#loop'),true,'Written bars can loop without an audio file');
+  assert.equal(await page.isDisabled('#playLoop'),true,'Recording playback still requires a file');
+  await page.click('#loop');
+  await page.click('#playNotation');
+  assert.equal((await last('notationPlay')).part.loop,true);
+  assert.equal(await page.isVisible('#loopWave'),false);
+  await page.click('#playNotation');
+  await page.click('[data-do=layout]');
+  assert.equal(await page.isDisabled('#loop'),true,'Print controls are for recordings only');
   assert.equal(await last('log'),undefined);
   assert.deepEqual(errors,[]);
 }

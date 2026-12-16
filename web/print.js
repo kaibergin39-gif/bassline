@@ -159,7 +159,7 @@ const printScore=(()=>{
       '<path d="M-13 14L13 -14" stroke="black" stroke-width="1.8"/><circle cx="-11" cy="-2" r="2.3"/><circle cx="11" cy="2" r="2.3"/>';
     return '<g class="sign" aria-label="'+type+'" transform="translate('+x+' '+y+')">'+shape+'</g>'
   }
-  function endingMarks(l,startIndex,row,bounds,y){
+  function endingMarks(l,startIndex,row,bounds,y,excerptStart){
     let out='';
     for(let i=0;i<row.length;i++){
       const n=row[i].ending;
@@ -167,7 +167,7 @@ const printScore=(()=>{
       const start=i,first=startIndex+i;
       while(i+1<row.length&&row[i+1].ending===n&&!row[i].repeatEnd)i++;
       const x=bounds[start].left+1, right=bounds[i].right-2;
-      const begins=l.entries[first-1]?.ending!==n||l.entries[first-1]?.repeatEnd;
+      const begins=first===excerptStart||l.entries[first-1]?.ending!==n||l.entries[first-1]?.repeatEnd;
       const ends=row[i].repeatEnd;
       out+='<g class="ending" fill="black"><path stroke="black" stroke-width="1.8" fill="none" d="M'+x+' '+(y+(begins?23:0))+'V'+y+'H'+right+(ends?'v23':'')+'"/>';
       if(begins)out+='<text x="'+(x+7)+'" y="'+(y+22)+'" font-size="21" font-weight="bold">'+n+'.</text>';
@@ -175,15 +175,18 @@ const printScore=(()=>{
     }
     return out
   }
-  function systemSVG(chart,l,mode,start,row,onBounds){
+  function systemSVG(chart,l,mode,start,row,onBounds,excerpt){
     return drawSystem(row.map(e=>barFor(chart,e)),{start,mode,key:chart.key,
+      musicSpace:excerpt?.space,showMeter:start===excerpt?.first,fragment:!!excerpt,
       prevBeats:start?barFor(chart,l.entries[start-1]).beats:null,last:start+row.length===l.entries.length,
       numbers:l.numbers,compact:true,printBars:row,chordSize:l.chordSize*pt,onBounds})
   }
-  function makeRow(chart,l,mode,start,row){
+  function makeRow(chart,l,mode,start,row,excerpt){
     let bounds;
-    const svg=systemSVG(chart,l,mode,start,row,b=>bounds=b)
-      .replace('width="100%"','width="1080" height="145"');
+    let svg=systemSVG(chart,l,mode,start,row,b=>bounds=b,excerpt);
+    const width=excerpt?bounds.at(-1).right+1:staff;
+    // Use one SVG viewport for the whole excerpt, including ledger lines.
+    if(!excerpt)svg=svg.replace('width="100%"','width="1080" height="145"');
     // Text occupies a separate strip above directions, voltas and chord symbols.
     // Nearby labels share the available space and wrap before the next label.
     const labels=[],marks=[];
@@ -197,7 +200,7 @@ const printScore=(()=>{
     const texts=[];
     labels.forEach(({left,items},i)=>{
       const next=labels.slice(i+1).find(label=>label.items.some(a=>!a.t.free));
-      const room=(next?.left??staff)-left-8;
+      const room=(next?.left??width)-left-8;
       let x=0,top=0,height=0;
       for(const item of items){
         const {key,t}=item;
@@ -209,7 +212,7 @@ const printScore=(()=>{
         }
         if(x&&x+metrics.w>room){top+=height+3;x=height=0}
         // With many narrow bars a wide label needs a line of its own.
-        const inset=Math.min(left+x,staff-metrics.w);
+        const inset=Math.max(0,Math.min(left+x,width-metrics.w));
         const conflict=texts.filter(o=>!o.t.free&&o.x+o.w+8>inset&&o.y+o.h>top&&o.x<inset+metrics.w+8);
         if(conflict.length){top=Math.max(...conflict.map(o=>o.y+o.h))+4;x=height=0}
         texts.push({key,t,...metrics,x:inset,y:top});
@@ -231,7 +234,7 @@ const printScore=(()=>{
       y+=40
     }
     if(row.some(e=>e.ending)){
-      y+=5;out+=endingMarks(l,start,row,bounds,y);y+=30
+      y+=5;out+=endingMarks(l,start,row,bounds,y,excerpt?.first);y+=30
     }
     const musicY=y-bounds[0].musicTop;
     out+='<g transform="translate(0 '+musicY+')">'+svg+'</g>';
@@ -298,7 +301,30 @@ const printScore=(()=>{
     const dx=clamp(delta,Math.max((50-w)*x,(v-200)*y),Math.min((200-w)*x,(v-50)*y));
     return {first:Math.round(w+dx/x),second:Math.round(v-dx/y),dx}
   }
-  return {blank,clean,barFor,sourceEdit,render,position,resize,textFor,updateText,limit,signs,jumps,endings}
+  // Work from the printed order, including copies, blanks and local overrides.
+  // Row and page breaks separate systems but introduce no page furniture.
+  function* excerptRows(chart,l,mode,view,first,last){
+    for(let start=first;start<=last;){
+      const {part,j}=view.bars[start];
+      const end=Math.min(last+1,part.start+part.row.length);
+      const space=part.bounds.slice(j,j+end-start).reduce((sum,b)=>sum+b.right-b.left-b.fixed,0);
+      const row=makeRow(chart,l,mode,start,l.entries.slice(start,end),{first,space});
+      let out=row.out;
+      for(const item of row.texts){
+        if(item.t.x==null){out+=textSVG(item);continue}
+        // A dragged label belongs to its printed measure. Translate its
+        // offset from the old staff to the new one, even across a page break.
+        const i=Number(item.key.split(':')[0]),before=view.bars[i],after=row.bounds[i-start];
+        const old=view.texts.get(item.key);
+        const x=after.left+old.x-before.x;
+        const y=row.musicY+after.top+old.y-before.y;
+        out+=textSVG({...old,x,y})
+      }
+      yield out;
+      start=end
+    }
+  }
+  return {blank,clean,barFor,sourceEdit,render,excerptRows,position,resize,textFor,updateText,limit,signs,jumps,endings}
 })();
 
 function printLayout(){

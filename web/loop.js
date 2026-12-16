@@ -30,14 +30,15 @@ function installPracticeLoop(){
     const length=b-a+1;
     start.value=a+1;end.value=b+1;
     start.max=end.max=doc.bars.length;
-    start.disabled=end.disabled=toggle.disabled=$('#playLoop').disabled=!playable();
+    start.disabled=end.disabled=toggle.disabled=!playable()&&layoutEditor.active;
+    $('#playLoop').disabled=!playable();
     toggle.setAttribute('aria-pressed',String(on));
     $('#loopState').textContent=on?'On':'Off';
     $('#compareRange').textContent=on&&a!==b?'bars '+(a+1)+'–'+(b+1):'bar '+((on?a:bar)+1);
     $('#practice').classList.toggle('active',on);
-    $('#loopHint span').textContent=on?'Drag bar numbers or resize with the gold grips':'Drag across the bar numbers to loop';
+    $('#loopHint span').textContent=on?'Drag the grips to resize':'Drag bar numbers to loop';
     playback();
-    $('#loopInfo').textContent=!playable()?'Link audio to practice':to<=from?'Outside recording':
+    $('#loopInfo').textContent=!playable()?(layoutEditor.active?'Link audio to practice':'Notation only'):to<=from?'Outside recording':
       `${length} ${length===1?'bar':'bars'} · ${((to-from)/+$('#speed').value).toFixed(1)} s`;
     wave.hidden=!on||to<=from;
     if(!wave.hidden){
@@ -51,14 +52,14 @@ function installPracticeLoop(){
     first=Math.min(first,doc.bars.length-1);
     last=Math.min(last,doc.bars.length-1);
     const [from,to]=times();
-    if(enabled&&to<=from){
+    if(enabled&&playable()&&to<=from){
       enabled=false;
       notify('These bars are outside the recording. Check the bar timing.')
     }
-    const next=enabled?[from,to]:[];
+    const next=enabled&&playable()?[from,to]:[];
     if(!sent||sent[0]!==next[0]||sent[1]!==next[1]){
       sent=next;
-      if(enabled)stamp=from;
+      if(enabled&&playable())stamp=from;
       send('loop',{range:next})
     }
     display()
@@ -72,9 +73,9 @@ function installPracticeLoop(){
       first=last=bar;display()
     }
   }
-  function off(){enabled=false;sync();journal.remember()}
+  function off(){notation.stop();enabled=false;sync();journal.remember()}
   function set(a,b){
-    if(!playable())return;
+    if(!playable()&&layoutEditor.active)return;
     stopPreview();
     first=Math.min(a,b);last=Math.max(a,b);enabled=true;
     sync();
@@ -84,6 +85,7 @@ function installPracticeLoop(){
     journal.clearPosition();journal.remember();transport()
   }
   function play(){
+    if(!playable())return;
     if(enabled&&playing){send('pause');return}
     if(!enabled)set(first,last);
     if(!enabled)return;
@@ -96,7 +98,6 @@ function installPracticeLoop(){
     field.addEventListener('focus',()=>field.select());
     field.addEventListener('keydown',e=>{
       if(e.key==='Escape')field.value=(field===start?first:last)+1;
-      if(e.key===' '){e.preventDefault();field.blur();command('play')}
     });
     field.addEventListener('change',()=>{
       if(!Number.isFinite(field.valueAsNumber)){display();return}
@@ -171,7 +172,7 @@ function installPracticeLoop(){
   }
   const cancel=()=>finish(null,true);
   paper.addEventListener('pointerdown',e=>{
-    if(!doc||busy||modal.open||gesture||e.button!==0||!e.isPrimary||!playable())return;
+    if(!doc||busy||modal.open||gesture||e.button!==0||!e.isPrimary)return;
     const el=e.target.closest('[data-bar]');
     if(!el||e.target.closest('.note,.note-span,[data-chord],.cue,.section'))return;
     const i=+el.dataset.bar,edge=e.target.closest('[data-edge]')?.dataset.edge;
@@ -197,7 +198,7 @@ function installPracticeLoop(){
   },true);
   return {reset,sync,mark,display,followSelection,cancel,off,contains,play,playback,set,
     get range(){return {first,last,enabled}},
-    toggle(){if(enabled)off();else set(first,last)},
+    toggle(){if(!playable()&&layoutEditor.active)return;if(enabled)off();else set(first,last)},
     get active(){return !!gesture},
     get enabled(){return enabled},
     get start(){return enabled?sent[0]:0}

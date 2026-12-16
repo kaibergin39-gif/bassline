@@ -23,8 +23,8 @@ EXAMPLE = ROOT / 'examples' / 'Practice Groove.wav'
 MAX_UPLOAD = 512 * 1024**2
 MAX_JOBS = 4
 ASSETS = {name: 'application/javascript' for name in
-          ('app.js', 'dashboard.js', 'print.js', 'layout.js', 'studio.js', 'practice.js', 'loop.js', 'rhythm.js', 'score.js', 'staff.js',
-           'browser.js', 'playback.js', 'example.js', 'draft.js')}
+          ('app.js', 'dashboard.js', 'print.js', 'selection.js', 'layout.js', 'studio.js', 'practice.js', 'loop.js', 'rhythm.js', 'score.js', 'staff.js',
+           'browser.js', 'playback.js', 'notation-audio.js', 'notation.js', 'example.js', 'draft.js')}
 ASSETS.update({'style.css': 'text/css', 'dashboard.css': 'text/css', 'mark.png': 'image/png',
                'music-glyphs-OFL.txt': 'text/plain'})
 EXTENSIONS = {'.mp3', '.mp4', '.m4a', '.wav', '.aiff', '.aif', '.aac', '.caf', '.flac'}

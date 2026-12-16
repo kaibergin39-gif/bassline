@@ -353,7 +353,11 @@ body:not(.in-layout) #loopSelection,.in-layout>main,.in-layout #practice [data-d
 .pl-selection{flex-shrink:0}
 .pl-tabs{margin:14px 20px 0}
 .pl-tabs button{flex:1}
-#layoutOptions{overflow:auto;scrollbar-width:thin;padding-bottom:24px}
+#layoutOptions{flex:1;overflow:auto;scrollbar-width:thin;padding-bottom:24px}
+.pl-export{flex:none;padding:12px 20px;border-top:1px solid var(--line);background:#fff}
+#exportSelection{width:100%;font-size:13px;font-weight:600;gap:8px}
+#exportSelection:hover{background:var(--cream);border-color:#e0c782}
+#exportSelection .ico{width:16px;height:16px}
 #layoutOptions section>h3{margin-bottom:12px}
 #layoutOptions p,.pl-origin{font-size:12px;line-height:1.45;color:#70726a}
 #layoutOptions p{margin-top:10px}
@@ -469,4 +473,34 @@ dialog:has(.new-song)::backdrop{backdrop-filter:blur(3px)}
   header button,header .outline{padding-inline:5px}
   header .brand{font-size:16px}
   #practice #loopHint{display:none}
+}
+
+/* Practice-only score transport. Keep the waveform and its speed separate. */
+#notation{display:flex;align-items:center;gap:8px;flex-shrink:0;border-left:1px solid #dcdcd5;padding-left:16px}
+.in-layout #notation{display:none}
+#notation #playNotation{min-width:132px;padding-inline:12px;font-weight:560}
+#playNotation .ico{width:14px;height:14px}
+#metronome[aria-pressed=true]{background:var(--honey);border-color:#e4b436;color:#382600}
+#practice #notation label{gap:6px;color:#66675f;font-size:12px}
+#practice #notationTempo{width:87px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+#resetTempo{color:#736245;min-width:24px;padding:0 3px}
+#notationPosition{white-space:nowrap;color:#604708;font-size:12px;min-width:100px;text-align:right;margin-right:5px}
+body:not(.in-layout) #practice:has(#resetTempo:not([hidden])) #loopHint,#notationPosition:empty,#practice:has(#notation.running) #loopHint{display:none}
+#paper .note.sounding{color:#9e4900}
+@media(max-width:1310px){
+  body:not(.in-layout) #practice #loopHint{display:none}
+}
+@media(max-width:1230px){
+  #notation{padding-left:12px;gap:6px}
+  #notationPosition{display:none}
+}
+@media(max-width:1160px){
+  body:not(.in-layout) #loopInfo{display:none}
+  #practice #notationTempo{width:84px;padding-inline:2px}
+  #practice #notation label{gap:4px}
+  #notation #playNotation{min-width:124px;padding-inline:8px}
+}
+@media(max-width:990px){
+  body:not(.in-layout) #practice{flex-wrap:wrap}
+  #notation{border:0;padding:0;margin-left:auto}
 }

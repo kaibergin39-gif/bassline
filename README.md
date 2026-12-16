@@ -1,8 +1,8 @@
 # Bassline
 
-Turn a recording into an editable bass and chord chart on your Mac. Isolate the bass, drag notes on the staff, loop tricky bars with the recording, and print a rehearsal chart or export a PDF.
+Turn a recording into an editable bass and chord chart on your Mac. Isolate the bass, edit notes on the staff and check the written part with MIDI playback and a metronome. Print the chart, export an A4 PDF or save a few bars as a PNG.
 
-[Build the Mac app](#build-the-mac-app) · [New in 2.4.2](#import-an-m4a-recording) · [My charts](#start-window-and-my-charts) · [Print layout](#print-layout) · [Model setup](docs/models.md) · [Test results](#app-checks) · [Transcription benchmark](#bass-transcription-benchmark)
+[Build the Mac app](#build-the-mac-app) · [MIDI & metronome](#play-notation) · [Save bars as PNG](#save-bars-as-png) · [M4A import](#import-an-m4a-recording) · [My charts](#start-window-and-my-charts) · [Print layout](#print-layout) · [Model setup](docs/models.md) · [Test results](#app-checks) · [Transcription benchmark](#bass-transcription-benchmark)
 
 ![Practice Groove in Bassline with the chorus at bars 13–16 looped at 0.75× and the bass note editor open](docs/practice-groove.png)
 
@@ -38,7 +38,7 @@ Drop a local, unprotected `.m4a` file onto the start window or choose **New song
 - **Pick up where you stopped.** The start window previews your last passage. **Resume** restores the saved position, loop and speed. Click the **Bassline** logo to return to Start without closing the chart.
 - **Find a chart.** Search by title or artist, star favourites and filter by practice status. Select a result to preview the music, then open it in Practice or Print layout.
 - **Start fresh.** Drop in a recording, choose **New song** or use **Open chart** for a `.basschart` file. **Close song** saves your work before clearing the editor. If the save fails, the chart stays open.
-- **Listen while arranging.** Practice and Print layout share playback, speed, bass solo and the active loop. You can also [loop a passage directly from the printed score](#print-layout).
+- **Listen while arranging.** Practice and Print layout share recording playback, speed, bass solo and the active loop. You can also [loop a passage directly from the printed score](#print-layout).
 
 Turn off **Show at startup** to go straight to the open chart next time. If you chose **Close song**, Bassline opens at Start with **Reopen** available for the saved chart.
 
@@ -69,6 +69,16 @@ Both versions keep your original recording, exported files and shared audio. [On
 
 Treat a transcription as a first draft. The editor fits one bass pitch at a time to the chosen grid. Check fast fills, overlapping notes and the first beat by ear.
 
+## Play notation
+
+On **Practice**, select a bar and click **Play notation** (Shift + Space) to hear the written bass line from there to the end. To repeat a passage, drag across the bar numbers or set **Loop bars** first. **Hear bar** plays just the selected measure. The cursor follows the notes and rests. After an edit, press Play notation again to hear the change.
+
+- **Metronome** (M) adds a click while the notes play. Click it on its own to repeat the selected measure’s meter or the active loop. The first beat of each bar has a higher, stronger click.
+- The **BPM** beside Metronome sets the practice tempo for both sounds. Use the reset arrow to return to the chart tempo. The written tempo, recording speed and recording position stay intact.
+- **Space** stops the practice sound. Starting the recording stops the notation and click. Starting the notation or click pauses the recording. Opening **Print layout** stops and hides both practice sounds.
+
+The Mac app uses the system General MIDI Electric Bass (finger) sound. The browser uses a built-in synthesized bass. Both work offline with a chart alone. Timing comes from the written note lengths and meter, so the part can differ from a live performance that speeds up or slows down.
+
 ## Print layout
 
 Switch from **Practice** to **Print layout** at the top of the window. The white pages are the A4 portrait score. All lettering prints in black Times New Roman. Selection outlines, note confidence marks, loop controls and editor buttons stay off the page.
@@ -85,6 +95,18 @@ Switch from **Practice** to **Print layout** at the top of the window. The white
 - **Control spacing.** Drag the line between two bars to redistribute their space. Set **Bar width** to change the weight of the selection relative to the rest of the line. Set **Bars per line** from 1 to 8. **Break after** starts a fresh line or page. The **Page** tab controls the gap between lines in millimetres, bar numbers, chord size and the bass or chord view.
 - **Keep your work.** Changes save with the chart. Use **Save as** to keep an editable copy. Undo with ⌘Z. **Page → Reset print layout** restores the original arrangement. **Export PDF** and **Print** use the same pages. In the browser, choose A4 portrait and turn off browser headers and footers in the print dialog.
 
+## Save bars as PNG
+
+In **Print layout**, click a bar or drag across a passage. You can also click the first bar and Shift-click the last. At the bottom of the right sidebar, choose **Save bars 13–16 as PNG**. The button shows your actual selection. On Mac, choose where to save the image. In a browser, it downloads directly.
+
+Bassline makes one rectangular image with a small white margin around the music. It uses the current print view, bar widths and edits. It keeps chord symbols, section labels, rehearsal notes, repeats and endings attached to the selected bars. Page headings, footers, selection colours and neighbouring bars stay out of the picture.
+
+If the passage crosses a line or page break, the selected lines stack in printed order. The Mac app saves PNGs at 300 DPI. Very long passages may be scaled down to fit. For full detail, save them in shorter sections. **Print** and **Export PDF** still produce A4 portrait pages.
+
+These four bars from *Practice Groove* include a rehearsal cue, a repeated passage and a first ending.
+
+![Bars 13–16 of Practice Groove exported as one staff with a Chorus heading, Play twice cue, chords and repeat marks](docs/selected-bars.png)
+
 ## Optional features
 
 - **Expert** compares up to five local bass transcribers, including Tsumugi Bass v2 and CREPE Notes. Choose your usual isolation first, then select Expert. Click a marked note to review alternatives or loop that bar. See [installation and practice tips](docs/models.md#expert-and-cross-check).
@@ -96,6 +118,22 @@ Switch from **Practice** to **Print layout** at the top of the window. The white
 See [privacy and security](SECURITY.md) for what stays on your device, what optional services receive and how to handle keys. [Development checks](docs/testing.md) cover the editor, audio engine and credential handling.
 
 ## App checks
+
+### Version 2.6.0 · 16 December 2026
+
+| Checks | Result | What was verified |
+| --- | --- | --- |
+| [Browser and JavaScript suites](docs/testing.md#browser-checks) | **19/19 passed** | Written notes, tempo changes, click, loops without a recording, editing, chart management and print layout. |
+| [Mac integration suites](docs/testing.md#native-integration-checks) | **7/7 passed** | The MIDI cursor followed the written part. The metronome left the recording position intact. Both practice sounds stopped on entering Print layout. The suites also covered the library, credentials, Studio, note dragging, audio loops and PNG export. |
+| [Offline MIDI rendering](tests/NotationPlayerTests.swift) | **Passed** | Checked the 55 Hz bass note A1, attacks, rests, loop wrap, accented downbeats and click muting. Tested playback at 48 and 44.1 kHz. |
+| [Selected bars](tests/selection-png.cjs) | **Passed** | Checked white margins, moved text, chord edits, print modes, zoom and page breaks in downloaded images. The [Mac test](tests/SelectionPNG.swift) saved the [four-bar example](docs/selected-bars.png) at **2366 × 476 pixels, 300 DPI**. |
+| [Python tests](docs/testing.md#local-checks) | **93/93 passed** | Audio decoding, analysis, timing, chords, browser service and local model inference. |
+| [Demo import and PDF export](docs/testing.md#local-checks) | **Passed** | The Mac app imported the generated 79-second *Practice Groove* WAV, verified the mix, seeking, speed and isolated bass duration, and exported two PDF pages. |
+
+The Python total combines 84 tests in the project environment and nine structure tests in the Mac runtime with matching beat and chord libraries. Cloud checks used simulated responses. The MIDI rendering check runs separately. The PNG checks are included in the browser and Mac suites.
+
+<details>
+<summary>Earlier app checks</summary>
 
 ### Version 2.4.2 · 14 December 2026
 
@@ -117,6 +155,8 @@ The Python total combines 84 tests in the project virtual environment and nine s
 | [Demo import and export](docs/testing.md#local-checks) | **Passed** | The Mac app imported the generated *Practice Groove* recording, played the mix and isolated bass, and exported a two-page PDF. |
 
 The [Mac deletion tests](tests/ChartLibraryTests.swift) use a temporary directory in place of Trash. The [browser deletion tests](tests/delete-chart.cjs) use a generated recording and a disposable browser profile.
+
+</details>
 
 The app checks measure behaviour. The separate benchmark below reports transcription accuracy from version 2.2.
 

@@ -199,7 +199,7 @@
     const printing = Array.isArray(options.printBars);
     let prev = options.prevBeats;
     const plans = bars.map((bar,i) => {
-      const id = options.start + i, meter = id === 0 || (prev && prev !== bar.beats);
+      const id = options.start + i, meter = id === 0 || (i===0 && options.showMeter) || (prev && prev !== bar.beats);
       prev = bar.beats;
       const style = printing && options.printBars[i];
       const begin = !!style?.repeatStart;
@@ -229,7 +229,9 @@
       const fixed = prefix + (printing ? indent + suffix + 7 : 0);
       return {id, bar, begin, end, signature, prefix, suffix, indent, fixed, meter, items, groups, weight, needs, demand};
     });
-    const space = (options.width||W) - 2 - plans.reduce((sum,p) => sum + p.fixed, 0);
+    // Excerpts keep each printed bar's flexible space. A fresh clef, key
+    // and meter can then fit without squeezing the selected notes.
+    const space = options.musicSpace ?? ((options.width||W) - 2 - plans.reduce((sum,p) => sum + p.fixed, 0));
     const unit = space / plans.reduce((sum,p) => sum + p.weight, 0);
     let left = 1;
     for (const p of plans) {
@@ -434,7 +436,7 @@
     }
 
     const view = options.interactive ? `0 -30 ${W} 190` : `0 0 ${options.width||W} ${H}`;
-    let svg = `<svg xmlns="http://www.w3.org/2000/svg" class="score-system" data-space="${u}" data-mid="${mid}" viewBox="${view}" width="100%" fill="currentColor"${printing ? ' color="black"' : ''}>`;
+    let svg = options.fragment?'':`<svg xmlns="http://www.w3.org/2000/svg" class="score-system" data-space="${u}" data-mid="${mid}" viewBox="${view}" width="100%" fill="currentColor"${printing ? ' color="black"' : ''}>`;
     plans.forEach((p,i) => {
       const grid = Array.from({length:p.bar.beats * 4 + 1}, (_,t) => round(p.tickX(t)));
       svg += `<g data-bar="${p.id}" data-from="${round(p.from)}" data-to="${round(p.to)}" data-grid="${grid.join(',')}">`;
@@ -455,7 +457,7 @@
       }
       svg += header(p,i) + chords(p) + music(p) + '</g>';
     });
-    return svg + '</svg>';
+    return options.fragment?svg:svg+'</svg>';
   };
 
   // Vector glyph subset from the Leland typeface by Martin Keary and Simon Smith.

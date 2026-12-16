@@ -14,8 +14,11 @@
 <script defer src="draft.js"></script>
 <script defer src="browser.js"></script>
 <script defer src="practice.js"></script>
+<script defer src="notation-audio.js"></script>
+<script defer src="notation.js"></script>
 <script defer src="studio.js"></script>
 <script defer src="print.js"></script>
+<script defer src="selection.js"></script>
 <script defer src="layout.js"></script>
 <script defer src="dashboard.js"></script>
 <script defer src="app.js"></script></head>
@@ -63,6 +66,13 @@
   <span class="grow"></span>
   <button id="loopSelection" class="outline" data-do="loopSelection" data-icon="loop">Loop selection</button>
   <span id="loopHint"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5v14m20-14v14M5 12h14M9 8l-4 4 4 4m6-8 4 4-4 4"/></svg><span>Drag across the bar numbers to loop</span></span>
+  <div id="notation" role="group" aria-label="Notation practice">
+    <span id="notationPosition" aria-hidden="true"></span>
+    <button id="playNotation" data-do="playNotation" class="primary" data-icon="play" aria-keyshortcuts="Shift+Space">Play notation</button>
+    <button id="metronome" data-do="metronome" class="outline" aria-pressed="false" aria-keyshortcuts="M" data-icon="metronome">Metronome</button>
+    <label title="Tempo for notation and metronome only"><input id="notationTempo" type="number" step="any" min="10" max="500" aria-label="Notation tempo in BPM" required>BPM</label>
+    <button id="resetTempo" data-icon="undo" aria-label="Reset notation tempo" hidden></button>
+  </div>
 </section>
 <main>
 <div id="workspace">

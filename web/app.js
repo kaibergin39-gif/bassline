@@ -15,6 +15,8 @@ const icons={
   help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M9 9a3 3 0 1 1 5 2c-2 1.5-2 2-2 3 M12 17.5h.01',
   download:'M12 2v13m-5-5 5 5 5-5 M3 15v5h18v-5',
   add:'M12 4v16 M4 12h16',minus:'M4 12h16',
+  stop:'M5 5h14v14H5Z',
+  metronome:'M9 3h6l5 18H4L9 3Z M7 16h10 M12 16l7-12 M15 8l3 2',
   play:'M6 3.8q0-1.6 1.6-.7l13 8q1.5.9 0 1.8l-13 8q-1.6.9-1.6-.7Z',
   pause:'M5 4h5v16H5z M14 4h5v16h-5z',
   back:'M4 4h2v16H4z M20 4 8 12l12 8z',
@@ -29,7 +31,7 @@ const icons={
   tick:'M4 12l5 5L20 6',trash:'M3 6h18 M6 6l1 15h10l1-15 M9 5V3h6v2 M10 10v7m4-7v7'
 };
 function icon(k){
-  const solid=['play','pause','back'].includes(k);
+  const solid=['play','pause','back','stop'].includes(k);
   return `<svg class="ico" viewBox="0 0 24 24" fill="${solid?'currentColor':'none'}" stroke="${solid?'none':'currentColor'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[k]}"/></svg>`;
 }
 $$('[data-icon]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.icon)));
@@ -60,6 +62,7 @@ const practice=installPracticeLoop();
 const journal=practiceJournal();
 const studio=createStudio();
 const layoutEditor=createLayoutEditor();
+const notation=createNotationPractice();
 let currentId=null,printAfterLoad=null,closing=false,closedAtLaunch=false,deleting=null;
 const dashboard=createDashboard({
   open:openSaved,close:returnToEditor,askDelete,choose:()=>command('open'),importSong:()=>command('import'),
@@ -71,6 +74,7 @@ function notify(text){
   flash=setTimeout(()=>$('#toast').hidden=true,3200)
 }
 function pop(content){
+  notation.stop();
   modal.removeAttribute('aria-labelledby');modal.removeAttribute('aria-describedby');
   modal.innerHTML=content;
   if(modal.querySelector('#deleteChart')){
@@ -110,6 +114,7 @@ function start(data){
   editor.cancel();practice.cancel();studio.reset();stopPreview();
   busy=false;modal.close();
   doc=incoming;currentId=data.id??null;
+  notation.reset();
   closedAtLaunch=!!(data.startup&&data.closed);
   dashboard.current(currentId,data.showStart);
   if(closedAtLaunch)dashboard.closed();
@@ -169,7 +174,9 @@ function history(back){
     else {refresh();notify('Print layout '+(back?'restored':'updated'))}
     return
   }
+  const priorTempo=doc.bpm;
   doc=JSON.parse(prev.json);bar=prev.bar;tick=prev.tick;journal.clearPosition();revealSubdivisions();
+  if(doc.bpm!==priorTempo)notation.reset();
   practice.sync();save();draw();focusBar(bar)
 }
 function system(i,preview=null,interactive=false){
@@ -509,6 +516,7 @@ function whichBar(t){
   return lo
 }
 function scrub(t,follow=true){
+  notation.stop();
   if(!practice.contains(t))practice.off();
   stamp=clamp(t,0,duration);send('seek',{time:stamp});
   if(follow){select(whichBar(stamp),0,false);if(!drag)journal.position(bar)}
@@ -570,12 +578,19 @@ function transport(){
     for(const item of ['play','rewind','analyze','compare','source'])btn(item).disabled=!transportLinked;
     btn('source').hidden=transportDirect||!transportLinked;btn('link').hidden=transportLinked
   }
-  const i=whichBar(stamp);
+  if(!notation.active){
+    const i=whichBar(stamp),b=doc.bars[i];
+    scoreCursor(playing,i,clamp((stamp-b.start)/(b.end-b.start),0,1))
+  }
+  if(layoutEditor.active)layoutEditor.transport();
+  drawWave(false)
+}
+function scoreCursor(active,i=-1,frac=0){
   // Edits can replace an entire SVG row while the same bar is playing.
-  if(playhead&&(!playing||i!==lastBar||!playhead.node.isConnected)){
+  if(playhead&&(!active||i!==lastBar||!playhead.node.isConnected)){
     playhead.el.classList.remove('playing');playhead.node.remove();playhead=null
   }
-  if(playing&&!playhead){
+  if(active&&!playhead){
     const el=barEl(i);
     if(el){
       el.classList.add('playing');
@@ -587,13 +602,10 @@ function transport(){
   lastBar=i;
   if(playhead){
     const {node,grid}=playhead;
-    const b=doc.bars[i],frac=clamp((stamp-b.start)/(b.end-b.start),0,1);
     const pos=frac*(grid.length-1);
     const j=Math.min(grid.length-2,Math.floor(pos));
     node.setAttribute('transform','translate('+(grid[j]+(grid[j+1]-grid[j])*(pos-j))+',0)')
   }
-  if(layoutEditor.active)layoutEditor.transport();
-  drawWave(false)
 }
 // Preview the position visually. Committing only once avoids dozens of
 // overlapping audio restarts and score rebuilds per waveform gesture.
@@ -604,6 +616,7 @@ function previewWave(e){
 }
 waveTrack.onpointerdown=e=>{
   if(!playable()||drag||e.button!==0)return;
+  notation.stop();
   const {left,width}=waveTrack.getBoundingClientRect();
   drag={id:e.pointerId,left,width,prior:stamp};
   waveTrack.setPointerCapture(e.pointerId);previewWave(e)
@@ -618,9 +631,10 @@ waveTrack.onlostpointercapture=waveTrack.onpointercancel=e=>{
   stamp=drag.prior;drag=false;transport()
 };
 new ResizeObserver(drawWave).observe(waveTrack);
-// An independent synthesized read-back lets the player check an edited bar.
+// Comparison dialogs can audition alternate notes without changing the open part.
 let audioContext, previewNodes=[], previewBus, previewTimer;
 function stopPreview(){
+  notation.stop();
   clearTimeout(previewTimer);
   if(previewBus){
     const now=audioContext.currentTime,end=now+.006;
@@ -778,7 +792,7 @@ modal.onsubmit=e=>{
       doc.title=v.title.trim()||'Untitled';doc.artist=v.artist.trim();doc.key=v.key;
       const ratio=doc.bpm/+v.bpm;
       doc.bars.forEach(b=>{for(const t of ['start','end'])b[t]=+v.offset+(b[t]-doc.offset)*ratio});
-      doc.offset=+v.offset;doc.bpm=+v.bpm;practice.sync()
+      doc.offset=+v.offset;doc.bpm=+v.bpm;if(ratio!==1)notation.reset();practice.sync()
     },true)
   }else if(f.id==='timing'){
     change(()=>{current().start=+v.start;if(bar)doc.bars[bar-1].end=+v.start;else doc.offset=+v.start;practice.sync()})
@@ -793,6 +807,7 @@ function help(){
   ${host.limited?'<p>Opening the HTML file uses a quick estimate from the mix. Bass focus filters out high frequencies. For full bass separation, use the Mac app or double-click <strong>Bassline Browser.command</strong> in the project folder.</p>':''}
   <p>Choose <strong>New song</strong> or drop a recording on the window. Click <strong>Bassline</strong> to return to Start. <strong>Close song</strong> saves your work in <strong>My charts</strong> and clears the editor.</p>
   <p>Use <strong>Compare</strong> to try a different bass reading of a bar or loop. Listen to both parts and select individual changes. <strong>Transcribe again</strong> makes a separate chart. The <strong>Practice log</strong> stores named loops, notes and progress with your chart.</p>
+  <p>In <strong>Practice</strong>, <strong>Play notation</strong> (Shift + Space) plays the written bass from the selected bar, or repeats the active loop. <strong>Metronome</strong> (M) adds a click, or repeats the selected meter on its own. Beat one is accented. The BPM field changes only these Practice sounds. Press Space to stop them.</p>
   <p>Click a bar to cue the recording. Press <kbd>Space</kbd> to play or pause. Use <strong>${host.limited?'Bass focus':'Solo bass'}</strong> and the speed menu to check tricky parts.</p>
   <p><strong>Loop bars</strong> by dragging across the numbered strips above the music, or type the first and last bar. Click one number for a single bar. Drag either gold grip to adjust the range. <strong>Play loop</strong> starts at the first bar. Press <kbd>L</kbd> to toggle looping. Seeking outside the loop on the waveform turns it off.</p>
   <p><strong>Drag a note</strong> up or down by scale steps, or sideways to move it within the bar. Hold <kbd>Option</kbd> for semitones or <kbd>Shift</kbd> to lock the drag to one direction. Press <kbd>Esc</kbd> to cancel. Double-click empty staff space to add a note.</p>
@@ -800,8 +815,9 @@ function help(){
   <p><kbd>↑</kbd> <kbd>↓</kbd> follow the snap setting. Hold Option for semitones or Shift for octaves. <kbd>←</kbd> <kbd>→</kbd> move by bar. Hold Option to move the note one grid step. Press Delete to make a rest. Labels show sounding pitch. The staff is written one octave higher.</p>
   <p>Cross-check and Expert use green for agreement, gold for review and red for uncertainty. Select a note to choose a reading or loop the bar. Other models use gold dots for review. <strong>Review</strong> steps through them. Edit a chord above the staff or add one by beat. Change the song details using the pencil by the title.</p>
   <p>Click <strong>Bassline</strong> to return to the start window. <strong>New song</strong> opens import settings. <strong>My charts</strong> searches by title or artist. <strong>Close song</strong> keeps the saved chart. Clear <strong>Show at startup</strong> to resume directly.</p>
-  <p>Playback, speed and loops carry over to <strong>Print layout</strong>. Select consecutive linked bars and choose <strong>Loop selection</strong> to hear that passage. The From and To fields always refer to the original recording. Inserted blank measures have no audio.</p>
+  <p>Recording playback, speed and loops carry over to <strong>Print layout</strong>. Select consecutive linked bars and choose <strong>Loop selection</strong> to hear that passage. The From and To fields always refer to the original recording. Inserted blank measures have no audio.</p>
   <p><strong>Print layout</strong> opens an A4 score. Shift-click or drag across bars to select a passage. Click a note and press Delete to make a rest. Select a chord to edit it by beat. Paste replaces the music in bars with a matching meter. Insert copies adds the passage after your selection. Delete bar removes a printed measure. Practice bars and loops stay intact. Drag a barline for more room. Choose <strong>Section</strong> or <strong>Add text</strong>, then drag the text into place. Repeats and navigation signs are printed instructions for the player.</p>
+  <p>In <strong>Print layout</strong>, drag across bars or Shift-click the last bar. Choose <strong>Save bars as PNG</strong> below the editing controls to save just those measures and their text in one image.</p>
   <p>Save as creates an editable chart linked to the original audio. Export PDF and Print use the selected view and hide review marks.</p>
   <footer><button data-do="close" class="primary">Done</button></footer>`)
 }
@@ -818,12 +834,12 @@ function command(cmd){
     case 'home':case 'library':modal.close();showDashboard(cmd);break;
     case 'closeSong':closeSong();break;
     case 'open':case 'example':case 'link':
-      modal.close();send(cmd);break;
+      stopPreview();modal.close();send(cmd);break;
     case 'practice':layoutEditor.close();break;
     case 'layout':openLayout();break;
     case 'loopSelection':layoutEditor.loopSelection();break;
-    case 'save':send('save',{title:doc.title,chart:journal.chart()});break;
-    case 'pdf':case 'print':send(cmd,nativeApp?printLayout():{});break;
+    case 'save':stopPreview();send('save',{title:doc.title,chart:journal.chart()});break;
+    case 'pdf':case 'print':stopPreview();send(cmd,nativeApp?printLayout():{});break;
     case 'cancel':send(cmd);break;
     case 'close':modal.close();break;
     case 'settings':settings();break;
@@ -865,13 +881,15 @@ function command(cmd){
         change(()=>{const c=copy(clipboard);current().notes=c.notes;current().chords=c.chords;tick=0})
       }else notify('Choose a bar with the same meter');
       break;
-    case 'preview':previewBar();break;
+    case 'preview':notation.bar();break;
+    case 'playNotation':notation.play();break;
+    case 'metronome':notation.toggleClick();break;
     case 'play':
       stopPreview();
       if(!layoutEditor.active&&!playing&&playable())focusBar(whichBar(practice.contains(stamp)?stamp:practice.start));
       if(playable())send(playing?'pause':'play',playing?{}:{time:practice.contains(stamp)?stamp:practice.start});
       break;
-    case 'source':send('source',{bass:!solo,separator:studio.soloModel()});break;
+    case 'source':notation.stop();send('source',{bass:!solo,separator:studio.soloModel()});break;
     case 'loop':practice.toggle();break;
     case 'playLoop':practice.play();break;
     case 'rewind':scrub(practice.start);break;
@@ -908,17 +926,40 @@ document.addEventListener('keydown',e=>{
     return
   }
   if(!doc)return;
+  if(e.key===' '&&!e.altKey&&e.target.matches('#notationTempo,#loopStart,#loopEnd')){
+    e.preventDefault();
+    if(e.repeat)return;
+    const wasPlaying=notation.active;
+    e.target.blur();
+    if(e.shiftKey){if(!layoutEditor.active)command('playNotation')}
+    else if(wasPlaying)notation.stop();
+    else if(e.target.id==='notationTempo')command('playNotation');
+    else command('play');
+    return
+  }
   if(layoutEditor.active){
     if(e.target.matches('input,select,textarea')||e.altKey)return;
     if(e.target.id==='wave'&&['ArrowLeft','ArrowRight'].includes(e.key)){
       e.preventDefault();scrub(stamp+(e.key==='ArrowRight'?5:-5));return
     }
+    if(e.shiftKey&&e.key===' '){e.preventDefault();return}
     const cmd={' ':'play',l:'loop',L:'loop','?':'help'}[e.key];
     if(cmd){e.preventDefault();if(!e.repeat)command(cmd)}
     return
   }
   if(e.target.matches('input,select,textarea')){
     if(e.key==='Enter'||e.key==='Escape')e.target.blur();return
+  }
+  if(!e.altKey&&(e.key===' '||e.key.toLowerCase()==='m'||(notation.active&&e.key==='Escape'))){
+    e.preventDefault();
+    if(e.repeat)return;
+    if(e.key.toLowerCase()==='m')command('metronome');
+    else if(e.key===' '&&e.shiftKey)command('playNotation');
+    else if(notation.active)notation.stop();
+    else if(e.target.id==='metronome')command('metronome');
+    else if(e.target.id==='playNotation')command('playNotation');
+    else command('play');
+    return
   }
   const n=selected();
   if(mode!=='chords'&&n&&['ArrowUp','ArrowDown'].includes(e.key)){
@@ -937,7 +978,7 @@ document.addEventListener('keydown',e=>{
     }
     return
   }
-  const action={ArrowLeft:'prev',ArrowRight:'next',' ':'play',Backspace:'rest',Delete:'rest',l:'loop',L:'loop','?':'help'}[e.key];
+  const action={ArrowLeft:'prev',ArrowRight:'next',Backspace:'rest',Delete:'rest',l:'loop',L:'loop','?':'help'}[e.key];
   if(action){
     e.preventDefault();
     if(mode==='chords'&&action==='rest')return;
@@ -948,6 +989,8 @@ document.addEventListener('keydown',e=>{
 function receive(event,v){
   switch(event){
     case 'chart':start(v);break;
+    case 'notation':notation.receive(v);break;
+    case 'pngSaved':layoutEditor.pngSaved(v);break;
     case 'engines':studio.catalogue(v);break;
     case 'candidate':studio.candidate(v);break;
     case 'advice':studio.advice(v);break;
@@ -963,7 +1006,7 @@ function receive(event,v){
       reviewLoop=null;break;
     case 'loopFailed':practice.off();break;
     case 'linked':
-      duration=v.duration;stamp=0;playing=solo=false;
+      notation.stop();duration=v.duration;stamp=0;playing=solo=false;
       $('#total').textContent=time(duration);$('#source').classList.remove('active');
       doc.audioPath=v.path;doc.peaks=v.peaks||[];practice.reset();save();transport();studio.soloOptions();notify('Recording linked');break;
     case 'saved':

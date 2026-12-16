@@ -194,9 +194,12 @@ function createBrowserBridge(emit){
   function download(chart){
     chart={...chart};
     delete chart.audioPath;
+    downloadFile(fileName(chart.title)+'.basschart',new Blob([JSON.stringify(chart)],{type:'application/json'}))
+  }
+  function downloadFile(name,blob){
     const link=document.createElement('a');
-    link.download=fileName(chart.title)+'.basschart';
-    link.href=URL.createObjectURL(new Blob([JSON.stringify(chart)],{type:'application/json'}));
+    link.download=name;
+    link.href=URL.createObjectURL(blob);
     document.body.append(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000)
   }
@@ -415,6 +418,12 @@ function createBrowserBridge(emit){
       }
       case 'load':return restore(m.id);
       case 'save':return download(m.chart);
+      case 'savePNG':{
+        const name=fileName(m.title)+'.png';
+        try{downloadFile(name,m.png);emit('pngSaved',{name})}
+        catch{emit('pngSaved',{error:'Couldn’t download the PNG. Check your browser’s download settings.'})}
+        break
+      }
       case 'practice':case 'autosave':return saveChart(m.chart);
       case 'print':case 'pdf':player.pause();window.print();break;
       case 'play':player.play(m.time);break;
